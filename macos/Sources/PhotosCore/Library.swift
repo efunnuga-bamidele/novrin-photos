@@ -93,9 +93,9 @@ final class Library {
 
     private static func stamp(_ d: Date = .now) -> String { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f.string(from: d) }
     /// One for each day, the last seven. Complete and sound before it gets its name.
-    func keepCopy() throws {
+    @discardableResult func keepCopy() throws -> Bool {
         let name = "library \(Self.stamp()).sqlite", to = copies.appendingPathComponent(name)
-        guard !Self.exists(to) else { return }
+        guard !Self.exists(to) else { return false }
         try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let part = copies.appendingPathComponent(".part-\(UUID().uuidString)")
         defer { unlink(part.path) }
@@ -106,6 +106,7 @@ final class Library {
         if f >= 0 { _ = fcntl(f, F_FULLFSYNC); Darwin.close(f) }
         guard rename(part.path, to.path) == 0 else { throw Trouble.system() }
         for old in ((try? FileManager.default.contentsOfDirectory(atPath: copies.path)) ?? []).filter({ $0.hasPrefix("library ") && $0.hasSuffix(".sqlite") }).sorted(by: >).dropFirst(7) { unlink(copies.appendingPathComponent(old).path) }
+        return true
     }
     /// Puts the damaged library aside, never away, and takes a safety copy or an empty one instead.
     func replace(with copy: String?) throws {

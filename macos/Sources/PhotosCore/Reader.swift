@@ -151,16 +151,19 @@ final class ReaderHost: @unchecked Sendable {
 
     /// One order and its answer.
     private func run(_ order: Wire.Order, _ data: () throws -> Data, whole: Double, most: Int, mayPrepare: Bool = false) throws -> Data {
-        try turn.withLock {
+        func isKept(_ o: Wire.Order) -> Bool { o.job == .show && kept.map { $0.key == o.key && $0.side >= o.side } == true }
+        // Read before the lock is taken: a disk that does not answer must not keep `stop` waiting
+        let hasIt = turn.withLock { process?.isRunning == true && isKept(order) }, read = hasIt ? nil : try data()
+        return try turn.withLock {
             var o = order
             // A fresh helper now and then gives back what frameworks do not
             if process?.isRunning != true || mayPrepare || o.path != nil || jobs >= 500 || memory() > 1_500 << 20 { try start(mayPrepare: mayPrepare, file: o.path) }
-            if o.job == .show, let k = kept, k.key == o.key, k.side >= o.side { o.isKept = true }
+            if isKept(o) { o.isKept = true }
             jobs += 1
             var isDone = false
             // Whatever goes wrong, the next file gets a new helper
             defer { if !isDone || mayPrepare || o.path != nil { end() } }
-            let payload = o.isKept ? Data() : try { do { return try data() } catch { isDone = true; throw error } }()
+            let payload = o.isKept ? Data() : try { if let read { return read }; do { return try data() } catch { isDone = true; throw error } }()
             let begin = ProcessInfo.processInfo.systemUptime
             func wait(_ f: Int32, _ e: Int32) throws {
                 while true {
@@ -208,11 +211,15 @@ final class ReaderHost: @unchecked Sendable {
     /// `path` is its real path; the helper started for it may read this one file.
     func video(_ path: String) throws -> Look { try good(run(.init(job: .video, path: path), { Data() }, whole: patience.look, most: 8 << 20)) }
     private func good(_ d: Data) throws -> Look {
-        guard let l = try? JSONDecoder().decode(Look.self, from: d), l.width > 0, l.height > 0, l.width <= Limits.side, l.height <= Limits.side, l.preview.count < 2 << 20, l.duration.isFinite else { throw Fall.crashed }
+        guard var l = try? JSONDecoder().decode(Look.self, from: d), l.width > 0, l.height > 0, l.width <= Limits.side, l.height <= Limits.side, l.preview.count < 2 << 20, (0...1e7).contains(l.duration), l.frames >= 0, l.marks.sharpness.isFinite, l.marks.detail.isFinite else { throw Fall.crashed }
+        if let t = l.taken, !(-62_135_596_800...253_402_300_799).contains(t) { l.taken = nil }
+        if let a = l.latitude, let b = l.longitude, (-90...90).contains(a), (-180...180).contains(b) {} else { (l.latitude, l.longitude) = (nil, nil) }
+        if l.altitude?.isFinite == false { l.altitude = nil }
         return l
     }
     func study(_ d: Data) throws -> Seen {
-        guard let s = try? JSONDecoder().decode(Seen.self, from: run(.init(job: .study), { d }, whole: patience.study, most: 4 << 20)) else { throw Fall.crashed }
+        guard var s = try? JSONDecoder().decode(Seen.self, from: run(.init(job: .study), { d }, whole: patience.study, most: 4 << 20)) else { throw Fall.crashed }
+        s.faces = min(10_000, max(0, s.faces))
         return s
     }
     /// `key` names the picture as it is now; the same one is not read and sent a second time.

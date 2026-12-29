@@ -5,10 +5,13 @@ import Foundation
 public protocol TrashCan: Sendable {
     /// Returns where the item is now, or nil when macOS does not tell.
     func put(_ path: String) throws -> String?
+    /// Whether a place is in it.
+    func holds(_ path: String) -> Bool
 }
 /// The Mac's own Trash. On a disk that has none, this fails and the item stays: macOS never deletes instead.
 public struct MacTrash: TrashCan {
     public init() {}
+    public func holds(_ path: String) -> Bool { Paths.parts(path).contains { $0 == ".Trash" || $0 == ".Trashes" } }
     public func put(_ path: String) throws -> String? {
         var now: NSURL?
         do { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &now) } catch let e as CocoaError where e.code == .featureUnsupported {
@@ -25,6 +28,8 @@ public struct MacTrash: TrashCan {
 public struct TrashReport: Sendable {
     public struct Failure: Sendable, Equatable { public let name: String, reason: String }
     public var batch = "", done = 0, files = 0, failed: [Failure] = []
+    /// What went to the Trash, but not without trouble.
+    public var warnings: [String] = []
 }
 
 /// One batch in the Trash that can be put back.
@@ -46,7 +51,7 @@ extension Engine {
             if isCancelled() { break }
             progress(n)
             let name = now.photo(id)?.name ?? ""
-            do { report.files += try trashOne(id, marked, groups.filter { $0.ids.contains(id) }, report.batch); report.done += 1 } catch {
+            do { report.files += try trashOne(id, marked, groups.filter { $0.ids.contains(id) }, &report); report.done += 1 } catch {
                 report.failed.append(.init(name: name, reason: (Self.said(error) as? LocalizedError)?.errorDescription ?? error.localizedDescription))
                 if error is Vanished { break }
             }
@@ -73,17 +78,22 @@ extension Engine {
     }
     private static func isSameFile(_ a: Checked, _ b: Checked) -> Bool { a.path.utf8.elementsEqual(b.path.utf8) || a.file.number == b.file.number && a.file.facts.st_dev == b.file.facts.st_dev }
 
-    private func trashOne(_ id: Int64, _ marked: Set<Int64>, _ groups: [Twins.Group], _ batch: String) throws -> Int {
+    private func trashOne(_ id: Int64, _ marked: Set<Int64>, _ groups: [Twins.Group], _ report: inout TrashReport) throws -> Int {
+        let batch = report.batch
         guard !groups.isEmpty else { throw Trouble("It is not in a group of duplicates.") }
         let shelf = now, x = try checked(id)
+        // Only what the user saw side by side counts, not what is in the files now
+        guard groups.allSatisfy({ $0.prints[id] != nil && $0.prints[id] == x.photo.print }) else { throw Trouble("It was changed since the pictures were compared. Look again.") }
         var kept: [Checked] = [], reason: (any Error)?
         for g in groups {
             // In every group it is in, one has to stay, and that one has to be there right now
             var good: Checked?
             for k in g.ids where !marked.contains(k) && k != id {
+                guard let p = g.prints[k], p == shelf.photo(k)?.print else { reason = Trouble("The one that stays was changed since the pictures were compared. Look again."); continue }
                 if let have = kept.first(where: { $0.photo.id == k }) { good = have; break }
                 do {
                     let c = try checked(k)
+                    guard c.photo.print == p else { throw Trouble("The one that stays was changed since the pictures were compared. Look again.") }
                     if g.sort == .exact, c.hash != x.hash || c.file.size != x.file.size { throw Trouble("The copies are not equal any more.") }
                     if Self.isSameFile(c, x) { throw Trouble("The two are one file with two names. Moving one away would not free any space.") }
                     good = c
@@ -103,7 +113,16 @@ extension Engine {
         }
         let to = kept[0].photo.id
         var moved: [(Checked, String, Int64)] = []
-        func back() { for (c, now, row) in moved.reversed() { if (try? Landing.rename(now, to: c.path)) != nil { try? change(quietly: true) { lib, s in try lib.db.run("delete from trash where id=?", [.int(row)]); if let n = s.index(c.photo.id) { s.photos[n].state = .there; s.photos[n].gone = 0; try lib.save(s.photos[n]) } } } } }
+        /// Puts back what went already. False when one of them did not come back.
+        func back() -> Bool {
+            var all = true
+            for (c, now, row) in moved.reversed() {
+                guard (try? Landing.rename(now, to: c.path)) != nil else { all = false; continue }
+                try? change(quietly: true) { lib, s in try lib.db.run("delete from trash where id=?", [.int(row)]); if let n = s.index(c.photo.id) { s.photos[n].state = .there; s.photos[n].gone = 0; try lib.save(s.photos[n]) } }
+            }
+            return all
+        }
+        let lost = "It is in the Trash, but the app could not put it back. Please put it back from there."
         for c in videos {
             // Written down first: whatever happens, the library knows
             let row = try change(quietly: true) { lib, _ in try lib.db.run("insert into trash(batch, made, photo, path, number, print, kept) values(?,?,?,?,?,?,?)", [.text(batch), .int(Int64(Date.now.timeIntervalSince1970)), .int(c.photo.id), .text(c.path), .int(c.file.number), .blob(c.hash), .int(to)]); return lib.db.newRow }
@@ -114,22 +133,24 @@ extension Engine {
                 guard let p = try within(300, { try can.put(c.path) }) else { throw Trouble("macOS did not say where the file is now. Please look in the Trash.") }
                 place = p
             } catch {
-                try? change(quietly: true) { lib, _ in try lib.db.run("delete from trash where id=?", [.int(row)]) }
-                back()
-                throw error
+                // When it is not sure that the file stayed, the plan is kept, and the next start looks where the file is
+                let isSlow = error is Silent
+                if !isSlow, isStillThere(c) { try? change(quietly: true) { lib, _ in try lib.db.run("delete from trash where id=?", [.int(row)]) } }
+                if !back() { throw Trouble(lost) }
+                throw isSlow ? Trouble("macOS did not answer in time. The file may be in the Trash.") : error
             }
             // Is it the file that was checked?
             var s = stat()
             let isIt = lstat(place, &s) == 0 && s.st_size == c.file.size && Walker.moment(s.st_mtimespec) == c.file.changed && (shelf.folder(c.photo.folder)?.root.number == 0 || Int64(bitPattern: s.st_ino) == c.file.number)
-            try change(quietly: true) { lib, s in
+            moved.append((c, place, row))
+            do { try change(quietly: true) { lib, s in
                 try lib.db.run("update trash set now=? where id=?", [.text(place), .int(row)])
                 if let n = s.index(c.photo.id) { s.photos[n].state = .trashed; s.photos[n].gone = Int64(Date.now.timeIntervalSince1970); try lib.save(s.photos[n]) }
-            }
-            moved.append((c, place, row))
-            if !isIt { back(); throw Changed() }
+            } } catch { throw back() ? Trouble("The library could not write it down, so it was put back: \(error.localizedDescription)") : Trouble(lost) }
+            if !isIt { throw back() ? Changed() : Trouble(lost) }
         }
-        guard kept.allSatisfy(isStillThere) else { back(); throw Vanished(isBack: moved.allSatisfy { var s = stat(); return lstat($0.0.path, &s) == 0 }) }
-        try carry(from: id, to: to, exact: groups.contains { $0.sort == .exact && $0.ids.contains(to) }, moved[0].2)
+        guard kept.allSatisfy(isStillThere) else { throw Vanished(isBack: back()) }
+        do { try carry(from: id, to: to, exact: groups.contains { $0.sort == .exact && $0.ids.contains(to) }, moved[0].2) } catch { report.warnings.append("“\(x.photo.name)” is in the Trash, but its notes could not go over to the one that stays: \(error.localizedDescription)") }
         return moved.count
     }
     /// The notes go over to the kept picture, where it has none.
@@ -166,15 +187,19 @@ extension Engine {
     }
     /// Puts a batch back under the old names. Nothing is overwritten.
     public func putBack(_ batch: String) throws -> TrashReport {
-        struct Row { let id: Int64, photo: Int64, path: String, now: String, number: Int64, print: Data?, kept: Int64, carried: Carried }
+        struct Row { let id: Int64, photo: Int64; var path: String, now: String; let number: Int64, print: Data?, kept: Int64, carried: Carried }
         var rows: [Row] = [], report = TrashReport()
         report.batch = batch
         defer { arranged() }
         try turn.withLock { guard library.db != nil else { throw Trouble("The library is not open.") }; try library.db.query("select id, photo, path, now, number, print, kept, carried from trash where batch=? and now is not null order by id desc", [.text(batch)]) { r in
             rows.append(Row(id: r.int(0), photo: r.int(1), path: r.text(2), now: r.text(3), number: r.int(4), print: r.data(5), kept: r.int(6), carried: (try? JSONDecoder().decode(Carried.self, from: Data(r.text(7).utf8))) ?? Carried()))
         } }
-        for r in rows {
+        for old in rows {
+            var r = old
             do {
+                // The disk may have come back under another name
+                if let (from, to) = try moved(r.photo, r.path) { r.now = Self.follow(r.now, from, to); r.path = Self.follow(r.path, from, to) }
+                let r = r
                 let (place, changed) = try within(300) { () -> (String, (Int64, Int64)) in
                     let f = Darwin.open(r.now, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
                     guard f >= 0 else { throw errno == ENOENT ? Trouble("It is not in the Trash any more.") : Trouble.system() }
@@ -190,7 +215,10 @@ extension Engine {
                         (s.photos[n].state, s.photos[n].gone) = (.there, 0)
                         if let f = s.folder(s.photos[n].folder), let root = lanes[f.id]?.path, Paths.isBeneath(place, root) { s.photos[n].path = Paths.rest(place, beneath: root); (s.photos[n].number, s.photos[n].changed) = changed } else { s.photos[n].state = .missing }
                         // A listing may have found it already
-                        if s.photos[n].state == .there, let o = s.photos.firstIndex(where: { $0.id != r.photo && $0.state == .there && $0.folder == s.photos[n].folder && PathKey($0.path) == PathKey(s.photos[n].path) }) { try lib.delete(photo: s.photos[o].id); s.photos.remove(at: o) }
+                        if s.photos[n].state == .there, let o = s.photos.firstIndex(where: { $0.id != r.photo && $0.state == .there && $0.folder == s.photos[n].folder && PathKey($0.path) == PathKey(s.photos[n].path) }) {
+                            // Unless it is another picture that had the name and left again
+                            if s.photos[o].print == r.print || s.photos[o].number == changed.0, !s.noted().contains(s.photos[o].id) { try lib.delete(photo: s.photos[o].id); s.photos.remove(at: o) } else { s.photos[o].state = .missing; s.photos[o].gone = Int64(Date.now.timeIntervalSince1970); try lib.save(s.photos[o]) }
+                        }
                         if let n = s.index(r.photo) { try lib.save(s.photos[n]) }
                     }
                     if let k = s.index(r.kept) {
@@ -209,18 +237,42 @@ extension Engine {
                 if r.carried.edit, now.photo(r.kept)?.edit == nil { try cache.whole { try $0.put(r.kept, edited: nil) } }
                 try rename([r.kept])
                 report.done += 1
-            } catch { report.failed.append(.init(name: Paths.name(r.path), reason: (Self.said(error) as? LocalizedError)?.errorDescription ?? error.localizedDescription)) }
+            } catch { report.failed.append(.init(name: Paths.name(old.path), reason: (Self.said(error) as? LocalizedError)?.errorDescription ?? error.localizedDescription)) }
         }
         report.files = report.done
         return report
     }
+    /// What the path of a picture's disk was and is now, when the two are not the same.
+    private func moved(_ id: Int64, _ path: String) throws -> (String, String)? {
+        guard let p = now.photo(id), now.folder(p.folder) != nil else { return nil }
+        guard let root = turn.withLock({ lanes[p.folder]?.path }) else { throw Trouble("Its disk is not connected.") }
+        return Self.change(path, Paths.join(root, p.path))
+    }
+    /// The differing beginnings of two paths that end alike.
+    static func change(_ a: String, _ b: String) -> (String, String)? {
+        var x = Paths.parts(a), y = Paths.parts(b)
+        guard x != y else { return nil }
+        while let l = x.last, l == y.last { x.removeLast(); y.removeLast() }
+        // Another name in the same folder says nothing about the disk
+        guard x.count < Paths.parts(a).count, !x.isEmpty, !y.isEmpty else { return nil }
+        return ("/" + x.joined(separator: "/"), "/" + y.joined(separator: "/"))
+    }
+    static func follow(_ p: String, _ from: String, _ to: String) -> String { Paths.isBeneath(p, from) ? Paths.join(to, Paths.rest(p, beneath: from)) : p }
     /// Takes a batch off the list when its files are not in the Trash any more. The files are not touched.
     public func forget(batch: String) throws {
         try change(quietly: true) { lib, s in
-            var ids: [Int64] = []
-            try lib.db.query("select photo from trash where batch=?", [.text(batch)]) { ids.append($0.int(0)) }
+            var all: [(id: Int64, kept: Int64)] = []
+            try lib.db.query("select photo, kept from trash where batch=?", [.text(batch)]) { all.append(($0.int(0), $0.int(1))) }
             try lib.db.run("delete from trash where batch=?", [.text(batch)])
-            for id in ids where s.photo(id)?.state == .trashed { try lib.delete(photo: id); s.photos.removeAll { $0.id == id }; s.tags[id] = nil; for n in s.albums.indices { s.albums[n].members.removeAll { $0 == id } } }
+            for (id, kept) in all {
+                guard let n = s.index(id), s.photos[n].state == .trashed else { continue }
+                let x = s.photos[n], k = s.photo(kept)
+                // Notes that did not go over stay, under Not Found
+                if !x.caption.isEmpty && x.caption != k?.caption || x.rating > 0 && x.rating != k?.rating || x.edit != nil && x.edit != k?.edit || k == nil && s.noted().contains(id) {
+                    s.photos[n].state = .missing; s.photos[n].gone = Int64(Date.now.timeIntervalSince1970); try lib.save(s.photos[n]); continue
+                }
+                try lib.delete(photo: id); s.photos.remove(at: n); s.tags[id] = nil; for a in s.albums.indices { s.albums[a].members.removeAll { $0 == id } }
+            }
         }
     }
 }

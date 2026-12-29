@@ -34,7 +34,7 @@ struct DuplicatesPage: View {
                         Picker("Kind", selection: $model.sort) { ForEach(Twins.Sort.allCases, id: \.self) { s in Text("\(s.title) (\(groups(s).count.formatted()))").tag(s) } }.pickerStyle(.segmented).labelsHidden()
                         HStack { Text(verbatim: Self.note(model.sort)).font(.system(size: 13)).foregroundStyle(Tone.secondary).fixedSize(horizontal: false, vertical: true); Spacer(); if model.sort == .exact, groups(.exact).count > 1 { Button("Mark the Others in All Groups") { model.markOthers(groups(.exact)) }.buttonStyle(.chip) } }
                         if t.isCut { Hint(text: "There is so much to compare that not all look-alikes were found.", isBad: false) }
-                        if model.twinsAreOld { Hint(text: "Some of these files are gone. Look again.", isBad: false) }
+                        if model.twinsAreOld { Hint(text: "Some of these files were changed or are gone. The app does not move those. Look again.", isBad: false) }
                         let all = groups(model.sort)
                         if all.isEmpty { Pane { Note("None were found.") } }
                         LazyVStack(spacing: 14) { ForEach(all.prefix(most)) { g in GroupPane(model: model, g: g, width: width) } }
@@ -61,7 +61,7 @@ struct DuplicatesPage: View {
         .alert("Move \(count(files, "file", "files")) to the Trash?", isPresented: $asks) {
             Button("Move \(count(files, "File", "Files"))", role: .destructive) { model.trash() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("\(count(model.marked.count, "picture", "pictures")), \(bytes(size)). In every group at least one stays. Albums, tags and notes go over to the one that stays. You can put them back from this page as long as they are in the Trash.") }
+        } message: { Text("\(count(model.marked.count, "picture", "pictures")), \(bytes(size)). In every group at least one stays. Albums and tags go over to the one that stays, stars and a caption only where it has none. You can put them back from this page as long as they are in the Trash.") }
     }
 }
 private struct ReportPane: View {
@@ -75,6 +75,7 @@ private struct ReportPane: View {
                 if r.done > 0 { Button("Put Back") { model.putBack(r.batch) }.modifier(PaneButton()) }
             }
             ForEach(Array(r.failed.prefix(8).enumerated()), id: \.offset) { _, f in Hint(text: "“\(f.name)” stays: \(f.reason)") }
+            ForEach(r.warnings.prefix(8), id: \.self) { Hint(text: $0) }
             if r.failed.count > 8 { Note("and \((r.failed.count - 8).formatted()) more stay") }
         }
     }
@@ -91,7 +92,7 @@ private struct TrashPane: View {
                     Button("Remove from List") { model.forget(batch: b.id) }.modifier(PaneButton())
                 }
             }
-            Note("“Remove from List” is for when you emptied the Trash. It deletes nothing.")
+            Note("“Remove from List” is for when you emptied the Trash. It touches no file, but the app cannot put these back afterwards.")
         }
     }
 }

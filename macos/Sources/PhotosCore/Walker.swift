@@ -32,6 +32,9 @@ enum Walker {
         var isWhole = true
         /// Files of other kinds.
         var others = 0
+        /// Pictures and folders that are left out on purpose, such as hidden ones and libraries of other apps. Only the first ones.
+        var skipped: [String] = []
+        mutating func skip(_ p: String) { if skipped.count < 500 { skipped.append(p) } }
     }
     enum Failure: Error { case away, replaced, forbidden, other(Int32) }
 
@@ -109,8 +112,9 @@ enum Walker {
                 count += 1
                 if count > Limits.entries || isCancelled() { out.isWhole = false; return }
                 // Only names in good letters: what cannot be written down cannot be found again
-                guard let n = withUnsafePointer(to: &e.pointee.d_name, { $0.withMemoryRebound(to: CChar.self, capacity: Int(e.pointee.d_namlen) + 1) { String(validatingCString: $0) } }), !Paths.isHidden(n) else { continue }
+                guard let n = withUnsafePointer(to: &e.pointee.d_name, { $0.withMemoryRebound(to: CChar.self, capacity: Int(e.pointee.d_namlen) + 1) { String(validatingCString: $0) } }) else { out.skip(Paths.join(at, "a name that cannot be read")); continue }
                 let t = Int32(e.pointee.d_type)
+                if Paths.isHidden(n) { if !Rules.isOfMac(n), t == DT_DIR || Kind(name: n) != nil { out.skip(Paths.join(at, n)) }; continue }
                 if t == DT_DIR { folders.append(n); continue }
                 guard t == DT_REG || t == DT_UNKNOWN else { continue }
                 if t == DT_REG, Kind(name: n) == nil { out.others += 1; continue }
@@ -120,7 +124,7 @@ enum Walker {
                     if errno != ENOENT, out.closed.last != at { out.closed.append(at) }
                     continue
                 }
-                guard s.st_flags & UInt32(UF_HIDDEN) == 0 else { continue }
+                guard s.st_flags & UInt32(UF_HIDDEN) == 0 else { if s.st_mode & S_IFMT == S_IFDIR || Kind(name: n) != nil { out.skip(Paths.join(at, n)) }; continue }
                 if s.st_mode & S_IFMT == S_IFDIR { folders.append(n); continue }
                 guard s.st_mode & S_IFMT == S_IFREG, Kind(name: n) != nil else { continue }
                 out.files.append(Found(path: Paths.join(at, n), size: s.st_size, changed: moment(s.st_mtimespec), number: Int64(bitPattern: s.st_ino), born: Int64(s.st_birthtimespec.tv_sec), isInCloud: s.st_flags & UInt32(SF_DATALESS) != 0))
@@ -130,7 +134,8 @@ enum Walker {
                 let below = Paths.join(at, n)
                 var s = stat()
                 guard fstatat(dirfd(d), n, &s, AT_SYMLINK_NOFOLLOW) == 0 else { if errno != ENOENT { out.closed.append(below) }; continue }
-                guard s.st_mode & S_IFMT == S_IFDIR, s.st_flags & UInt32(UF_HIDDEN) == 0, s.st_dev == base.st_dev, s.st_ino != own, !isRefused(n, in: Paths.join(path, at)) else { continue }
+                guard s.st_mode & S_IFMT == S_IFDIR, s.st_ino != own else { continue }
+                guard s.st_flags & UInt32(UF_HIDDEN) == 0, s.st_dev == base.st_dev, !isRefused(n, in: Paths.join(path, at)) else { out.skip(below); continue }
                 // Listing a folder that is only in iCloud would fetch it
                 if s.st_flags & UInt32(SF_DATALESS) != 0 || depth >= Limits.depth { out.closed.append(below); continue }
                 let next = openat(dirfd(d), n, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -164,7 +169,7 @@ enum Walker {
     /// Goes down folder by folder, so that no link on the way can lead outside.
     static func file(_ path: String, _ r: Root, _ inside: String) throws -> File {
         var f: Int32
-        do { f = try open(path, r) } catch { throw Trouble(error.text) }
+        do { f = try open(path, r) } catch { throw Gone(text: error.text) }
         var base = stat()
         fstat(f, &base)
         let parts = Paths.parts(inside)

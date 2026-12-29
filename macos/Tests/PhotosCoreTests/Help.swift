@@ -15,6 +15,7 @@ final class FolderTrash: TrashCan, @unchecked Sendable {
     var before: ((String) throws -> Void)?
     var puts = 0
     init(_ f: String) { folder = f }
+    func holds(_ path: String) -> Bool { Paths.isBeneath(path, folder) }
     func put(_ path: String) throws -> String? {
         puts += 1
         try before?(path)

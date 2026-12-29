@@ -34,6 +34,7 @@ struct Small: View {
     let model: PhotosModel, id: Int64
     var fills = false
     @State private var image: CGImage?
+    @State private var wanted: Previews.Key?
     private var key: Previews.Key? { model.shelf.photo(id).map { Previews.key($0, 420) } }
     var body: some View {
         ZStack {
@@ -41,7 +42,7 @@ struct Small: View {
             if let i = image { Image(decorative: i, scale: 1).resizable().aspectRatio(contentMode: fills ? .fill : .fit) }
         }
         .clipped()
-        .task(id: key) { if let k = key { model.previews.get(k) { image = $0 } } }
+        .task(id: key) { wanted = key; if let k = key { model.previews.get(k) { if wanted == k { image = $0 } } } }
         .accessibilityHidden(true)
     }
 }
@@ -193,7 +194,7 @@ final class GridView: NSView {
         t.key = k
         m.previews.get(k, isWanted: { [weak t] in t?.key == k }) { [weak t] i in if t?.key == k { CATransaction.begin(); CATransaction.setDisableActions(true); t?.layer.contents = i; CATransaction.commit() } }
     }
-    static func clock(_ s: Double) -> String { let n = Int(s.rounded()); return n >= 3_600 ? String(format: "%d:%02d:%02d", n / 3_600, n / 60 % 60, n % 60) : String(format: "%d:%02d", n / 60, n % 60) }
+    static func clock(_ s: Double) -> String { let n = Int(min(1e7, max(0, s)).rounded()); return n >= 3_600 ? String(format: "%d:%02d:%02d", n / 3_600, n / 60 % 60, n % 60) : String(format: "%d:%02d", n / 60, n % 60) }
     func show(_ id: Int64?) {
         guard let id, let n = shown.ids.firstIndex(of: id), let f = plan.frame(n) else { return }
         scrollToVisible(f.insetBy(dx: 0, dy: -60))
@@ -312,7 +313,7 @@ struct Grid: NSViewRepresentable {
         let menu = NSMenu(), n = ids.count
         guard n > 0 else { return menu }
         func add(_ t: String, _ go: @escaping @MainActor () -> Void) { menu.addItem(ActionItem(t, run: go)) }
-        if m.source == .lost { add("Forget \(count(n, "Picture", "Pictures"))") { m.act { try $0.forget(ids) } }; return menu }
+        if m.source == .lost { add("Forget \(count(n, "Picture", "Pictures"))…") { m.forgetting = ids }; return menu }
         if n == 1 { add("Open") { m.open(ids[0]) } }
         add(ids.allSatisfy { m.shelf.photo($0)?.favourite == true } ? "Not a Favourite" : "Favourite") { m.favourite(ids) }
         let stars = NSMenuItem(title: "Rating", action: nil, keyEquivalent: ""), sm = NSMenu()

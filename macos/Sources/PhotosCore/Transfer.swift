@@ -15,9 +15,11 @@ public struct Transfer: Equatable, Sendable {
     public var wasStopped = false
     /// Parts of the source that could not be opened.
     public var closed: [String] = []
+    /// Parts of the source that are left out on purpose, such as hidden folders and libraries of other apps.
+    public var skipped: [String] = []
     public init() {}
     /// Every picture and video of the source is accounted for.
-    public var isComplete: Bool { failed.isEmpty && closed.isEmpty && !wasStopped }
+    public var isComplete: Bool { failed.isEmpty && closed.isEmpty && skipped.isEmpty && !wasStopped }
 }
 public struct Progress: Equatable, Sendable { public var done = 0, all = 0, name = ""; public init() {} }
 
@@ -53,7 +55,7 @@ extension Engine {
         do throws(Walker.Failure) { l = try Walker.list(from.path, from, isCancelled: isCancelled) } catch { throw Trouble(error.text) }
         if isCancelled() { out.wasStopped = true; return out }
         guard l.isWhole else { throw Trouble("There are more than a million files in this folder.") }
-        (out.others, out.closed, p.all) = (l.others, l.closed, l.files.count)
+        (out.others, out.closed, out.skipped, p.all) = (l.others, l.closed, l.skipped, l.files.count)
         Landing.sweep(target)
         var equal: [Data: Bool] = [:], known: [Int64: [Int64]] = [:]
         let s = now

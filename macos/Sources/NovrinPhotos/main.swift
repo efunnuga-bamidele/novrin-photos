@@ -65,6 +65,7 @@ if CommandLine.arguments.dropFirst().first == Reader.word { Reader.serve() }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
+        model.flush()
         model.engine.stop()
         #if DEBUG
         Demo.cleanUp()

@@ -42,7 +42,7 @@ struct Viewer: View {
             .padding(.horizontal, 24).padding(.bottom, 16)
         }
         .padding(.top, 16)
-        .task(id: id) { small = nil; if let p { model.previews.get(Previews.key(p, 420)) { small = $0 } } }
+        .task(id: id) { small = nil; if let p { model.previews.get(Previews.key(p, 420)) { if model.viewing == p.id { small = $0 } } } }
     }
     private func keys(_ e: NSEvent) -> Bool {
         switch e.keyCode {
@@ -147,6 +147,7 @@ struct Info: View {
                 if p.isFileDate { Note("There is no date in the file; this is the date of the file.") }
                 Stars(rating: p.rating) { model.rate([p.id], $0) }.foregroundStyle(skin.accent(.orange))
                 TextField("Caption", text: $caption, prompt: Text("Write a caption"), axis: .vertical).lineLimit(1...6).textFieldStyle(.roundedBorder).focused($isWriting).onSubmit { model.caption(p.id, caption) }
+                    .onChange(of: caption) { if isWriting { model.draft = (p.id, caption) } }
                     .onChange(of: isWriting) { if !isWriting { model.caption(p.id, caption) } }.onDisappear { model.caption(p.id, caption) }
                 Flow { ForEach(model.shelf.tags[p.id] ?? [], id: \.self) { t in Text(verbatim: t).font(.system(size: 12)).padding(.horizontal, 8).padding(.vertical, 3).background(skin.faint, in: .capsule) }; Button("Tags…") { model.sheet = .tags([p.id]) }.modifier(PaneButton()) }
                 Divider()

@@ -107,7 +107,7 @@ enum Sheet: Identifiable, Equatable {
         guard let s else { return }
         shelf = s
         if case .album(let id)? = album, !s.albums.contains(where: { $0.id == id }) { album = nil }
-        if twins != nil { twinsAreOld = twins!.groups.contains { g in g.ids.contains { s.photo($0)?.state != .there } } }
+        if twins != nil { twinsAreOld = twins!.groups.contains { !$0.isFresh(in: s) } }
         // While pictures come in, the grid follows once a second
         guard relist == nil else { return }
         relist = Task { [weak self] in
@@ -203,7 +203,20 @@ enum Sheet: Identifiable, Equatable {
     }
     func rate(_ ids: [Int64], _ n: Int) { if !ids.isEmpty { act { try $0.note(ids) { $0.rating = n } } } }
     func hide(_ ids: [Int64], _ on: Bool) { if !ids.isEmpty { act { try $0.note(ids) { $0.hidden = on } } } }
-    func caption(_ id: Int64, _ t: String) { if shelf.photo(id)?.caption != t { act { try $0.note([id]) { $0.caption = t } } } }
+    /// A caption that is being written, so that quitting does not lose it.
+    @ObservationIgnored var draft: (id: Int64, text: String)?
+    /// Before the app ends: what was written, and all that is still in the line.
+    func flush() {
+        if let d = draft { caption(d.id, d.text) }
+        let all = DispatchSemaphore(value: 0)
+        working.async { all.signal() }
+        // Not for ever: a disk may not answer
+        _ = all.wait(timeout: .now() + 5)
+    }
+    /// Pictures under Not Found whose notes the user wants to delete, until the question is answered.
+    var forgetting: [Int64]?
+    func forget(_ ids: [Int64]) { act { try $0.forget(ids) } }
+    func caption(_ id: Int64, _ t: String) { if draft?.id == id { draft = nil }; if shelf.photo(id)?.caption != t { act { try $0.note([id]) { $0.caption = t } } } }
     func finder(_ ids: [Int64]) { files(ids) { [weak self] in self?.hand($0, true) } }
     func openElsewhere(_ ids: [Int64]) { files(Array(ids.prefix(20))) { [weak self] in self?.hand($0, false) } }
     private func files(_ ids: [Int64], _ then: @escaping @MainActor ([URL]) -> Void) {
@@ -294,9 +307,9 @@ enum Sheet: Identifiable, Equatable {
     }
     private func tidyTwins() {
         guard var t = twins else { return }
-        t.groups = t.groups.compactMap { g in let left = g.ids.filter { shelf.photo($0)?.state == .there }; return left.count == g.ids.count ? g : left.count > 1 ? Twins.Group(sort: g.sort, ids: left, why: left[0] == g.ids[0] ? g.why : "") : nil }
+        t.groups = t.groups.compactMap { g in let left = g.ids.filter { shelf.photo($0)?.state == .there }; return left.count == g.ids.count ? g : left.count > 1 ? g.only(left) : nil }
         twins = t
-        twinsAreOld = false
+        twinsAreOld = t.groups.contains { !$0.isFresh(in: shelf) }
     }
     func putBack(_ b: String) {
         guard moving == nil else { return }

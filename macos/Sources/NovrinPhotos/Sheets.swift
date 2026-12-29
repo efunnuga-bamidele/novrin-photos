@@ -116,11 +116,12 @@ private struct TransferView: View {
             if r.others > 0 { Note("\(count(r.others, "file", "files")) of other kinds \(r.others == 1 ? "was" : "were") left where \(r.others == 1 ? "it is" : "they are").") }
             if r.wasStopped { Hint(text: "It was stopped before the end.") }
             if !r.closed.isEmpty { Hint(text: "\(count(r.closed.count, "folder", "folders")) could not be opened.") }
+            if !r.skipped.isEmpty { Hint(text: "Left out, because the app does not read hidden files, programs and libraries of other apps: \(r.skipped.prefix(3).map { "“\($0)”" }.joined(separator: ", "))\(r.skipped.count > 3 ? " and \(r.skipped.count - 3) more" : "").") }
             if !r.failed.isEmpty {
                 Hint(text: "\(count(r.failed.count, "file", "files")) did not work:")
                 ScrollView { VStack(alignment: .leading, spacing: 3) { ForEach(Array(r.failed.prefix(200).enumerated()), id: \.offset) { _, f in Text(verbatim: "\(f.name): \(f.reason)").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) } }.frame(width: 420, alignment: .leading) }.frame(height: min(140, Double(r.failed.count) * 34))
             }
-            if isIn { Note(r.isComplete ? "Everything on it is in the library now. The app does not erase the card; do that in the camera when you have a second copy of your pictures." : "Do not erase the card: not everything on it is in the library.") }
+            if isIn { Note(r.isComplete ? (r.others == 0 ? "All pictures and videos on it are in the library now." : "All pictures and videos the app found on it are in the library now. The files of other kinds are not.") + " The app does not erase the card; do that in the camera when you have a second copy of your pictures." : "Do not erase the card: not everything on it is in the library.") }
             HStack { Spacer(); Button("Done") { model.sheet = nil; model.clearResult() }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction) }
         }
     }

@@ -126,6 +126,91 @@ import UniformTypeIdentifiers
         // The third one can still vouch for the second
         #expect(try b.engine.trash([g.ids[1]], of: [g]).done == 1)
     }
+    /// The review showed two pictures that are alike. One was changed since, and the app knows it already.
+    @Test func whatChangedSinceTheReviewStays() throws {
+        for changesKept in [true, false] {
+            let b = try Bed(), big = Samples.scene(3, 1_600, 1_200)
+            try b.put("a.jpg", Samples.data(big, .jpeg, quality: 0.95)); try b.put("b.heic", Samples.data(big, .heic, quality: 0.6))
+            try b.begin()
+            let g = try #require(try b.twins().groups.first)
+            #expect(g.sort == .saved && g.isFresh(in: b.shelf))
+            try b.put(b.shelf.photo(g.ids[changesKept ? 0 : 1])!.path, seed: 11)
+            try b.settle()
+            #expect(!g.isFresh(in: b.shelf) && b.shelf.photo(g.ids[0])?.state == .there && b.shelf.photo(g.ids[1])?.state == .there)
+            let r = try b.engine.trash([g.ids[1]], of: [g])
+            #expect(r.done == 0 && b.trash.puts == 0 && r.failed.first?.reason.contains("Look again") == true, "\(r)")
+        }
+    }
+    /// Copies of one form look the same line by line; the words and numbers in them do not.
+    @Test func otherWordsAreNeverTheSamePicture() throws {
+        let b = try Bed(), big = Samples.scene(3, 1_600, 1_200)
+        try b.put("a.jpg", Samples.data(big, .jpeg, quality: 0.95)); try b.put("b.heic", Samples.data(big, .heic, quality: 0.6))
+        try b.begin()
+        let s = b.shelf, marks = try b.engine.cache.allMarks(), form = Set("name street town date sum signature of the member and stamp".split(separator: " ").map(String.init)), first = s.order[0]
+        func sort(_ x: Set<String>, _ y: Set<String>) -> [Twins.Sort] { Twins.find(s, marks: marks, text: { $0 == first ? x : y }, preview: { b.engine.cache.preview($0, original: true) }).groups.map(\.sort) }
+        #expect(sort(form, form) == [.saved] && sort([], []) == [.saved])
+        #expect(sort(form.union(["320"]), form.union(["480"])) == [.similar])
+        #expect(sort(form, ["quite", "another", "letter", "about", "a", "garden"]) == [.similar])
+    }
+    @Test func whenTheLibraryCannotWriteTheFileComesBack() throws {
+        let (b, g) = try three()
+        b.engine.turn.withLock { try! b.engine.library.db.run("create trigger t before update of now on trash begin select raise(abort, 'full'); end") }
+        let r = try b.engine.trash([g.ids[1]], of: [g])
+        #expect(r.done == 0 && b.trash.puts == 1 && b.has(b.shelf.photo(g.ids[1])!.path) && b.shelf.photo(g.ids[1])?.state == .there)
+        #expect(try b.engine.batches().isEmpty && FileManager.default.contentsOfDirectory(atPath: b.trash.folder).isEmpty)
+    }
+    @Test func notesThatCannotGoOverAreSaid() throws {
+        let (b, g) = try three()
+        try b.engine.note([g.ids[1]]) { $0.caption = "Words" }
+        b.engine.turn.withLock { try! b.engine.library.db.run("create trigger t before update of carried on trash begin select raise(abort, 'full'); end") }
+        let r = try b.engine.trash([g.ids[1]], of: [g])
+        #expect(r.done == 1 && r.files == 1 && r.failed.isEmpty && r.warnings.count == 1)
+        #expect(try b.engine.putBack(r.batch).done == 1 && b.has(b.shelf.photo(g.ids[1])!.path))
+    }
+    /// Ended after the file went and before the library knew where it is.
+    @Test func afterACrashTheFileInTheTrashIsFoundAgain() throws {
+        let (b, g) = try three(), path = b.shelf.photo(g.ids[1])!.path
+        let r = try b.engine.trash([g.ids[1]], of: [g])
+        b.engine.turn.withLock { try! b.engine.library.db.run("update trash set now=null"); try! b.engine.library.db.run("update photos set state=0, gone=0 where id=?", [.int(g.ids[1])]) }
+        try b.again()
+        #expect(try b.engine.batches().map(\.id) == [r.batch] && b.shelf.photo(g.ids[1])?.state == .trashed)
+        #expect(try b.engine.putBack(r.batch).done == 1 && b.has(path))
+        // Ended before it went: nothing to put back
+        b.engine.turn.withLock { try! b.engine.library.db.run("insert into trash(batch, made, photo, path, number, kept) values('x', 1, ?, ?, 1, ?)", [.int(g.ids[1]), .text(b.pics.appendingPathComponent(path).path), .int(g.ids[0])]) }
+        try b.again()
+        var rows = 0
+        try b.engine.turn.withLock { try b.engine.library.db.query("select 1 from trash") { _ in rows += 1 } }
+        #expect(rows == 0 && b.shelf.photo(g.ids[1])?.state == .there)
+    }
+    @Test func notesThatDidNotGoOverOutliveTheList() throws {
+        let (b, g) = try three()
+        try b.engine.note([g.ids[0]]) { $0.caption = "Kept" }
+        try b.engine.note([g.ids[1]]) { $0.caption = "Other words" }
+        let r = try b.engine.trash([g.ids[1], g.ids[2]], of: [g])
+        // Also after a long time
+        b.engine.turn.withLock { try! b.engine.library.db.run("update photos set gone=1 where state!=0") }
+        try b.again()
+        #expect(try b.engine.batches().count == 1)
+        try b.engine.forget(batch: r.batch)
+        #expect(b.shelf.photo(g.ids[1])?.state == .missing && b.shelf.photo(g.ids[1])?.caption == "Other words" && b.shelf.photo(g.ids[2]) == nil)
+    }
+    @Test func aDiskUnderAnotherName() {
+        let c = Engine.change("/Volumes/CARD/pics/a/1.jpg", "/Volumes/CARD 1/pics/a/1.jpg")
+        #expect(c?.0 == "/Volumes/CARD" && c?.1 == "/Volumes/CARD 1" && Engine.change("/a/b.jpg", "/a/b.jpg") == nil)
+        #expect(Engine.follow("/Volumes/CARD/.Trashes/501/1.jpg", c!.0, c!.1) == "/Volumes/CARD 1/.Trashes/501/1.jpg" && Engine.follow("/Users/x/.Trash/1.jpg", c!.0, c!.1) == "/Users/x/.Trash/1.jpg")
+    }
+    /// Another picture took the name and left again, and no listing has seen that yet.
+    @Test func undoKeepsTheNotesOfAnotherPicture() throws {
+        let (b, g) = try three(), path = b.shelf.photo(g.ids[1])!.path
+        let r = try b.engine.trash([g.ids[1]], of: [g])
+        try b.put(path, seed: 12); try b.settle()
+        let other = try b.photo(path)
+        try b.engine.note([other.id]) { $0.caption = "Mine" }
+        b.engine.turn.withLock { for id in b.engine.lanes.keys { b.engine.lanes[id]!.after = .distantFuture } }
+        try FileManager.default.moveItem(at: b.pics.appendingPathComponent(path), to: b.out.appendingPathComponent("x.jpg"))
+        #expect(try b.engine.putBack(r.batch).done == 1 && b.has(path))
+        #expect(b.shelf.photo(other.id)?.caption == "Mine" && b.shelf.photo(other.id)?.state == .missing)
+    }
     @Test func hardLinksAreOneFile() throws {
         let b = try Bed()
         try b.put("a.jpg", seed: 1)

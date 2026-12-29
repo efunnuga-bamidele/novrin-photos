@@ -12,6 +12,7 @@ public struct Trouble: Error, Equatable, LocalizedError, Sendable {
         case EACCES, EPERM: Trouble(Reason.forbidden)
         case EROFS: Trouble("This disk can only be read.")
         case EDEADLK: Trouble(Reason.cloud)
+        case EIO, ENXIO, ENODEV, ESTALE, ETIMEDOUT: Trouble(Reason.disk)
         case ENAMETOOLONG: Trouble("The name is too long.")
         case ENOENT, ENOTDIR, ELOOP: Trouble("It is not there any more.")
         default: Trouble(String(cString: strerror(code)) + ".")
@@ -23,12 +24,15 @@ enum Reason {
     static let forbidden = "macOS does not let the app open it."
     static let damaged = "It is damaged or not complete."
     static let reader = "It stopped the reader twice. It is tried again when it changes."
+    static let disk = "The disk could not read it."
     static let slow = "The disk or server does not answer."
 }
 /// The file is not the one that was listed any more; the next listing brings the new one.
 struct Changed: Error {}
 /// The disk did not answer in time.
 struct Silent: Error {}
+/// The folder itself is not there, so nothing can be said about the file.
+struct Gone: Error, LocalizedError { let text: String; var errorDescription: String? { text } }
 
 public enum Limits {
     public static let bytes: Int64 = 600 << 20, dots = 250_000_000, side = 65_000

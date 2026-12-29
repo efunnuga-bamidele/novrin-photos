@@ -24,6 +24,8 @@ enum Rules {
         guard let dot = name.utf8.lastIndex(of: 46), dot != name.utf8.startIndex else { return false }
         return packages.contains(String(name[name.utf8.index(after: dot)...]).lowercased())
     }
+    /// What macOS and cameras put on every disk; it holds no pictures of the user.
+    static func isOfMac(_ n: String) -> Bool { n == "." || n == ".." || n.hasPrefix("._") || [".Trashes", ".Trash", ".Spotlight-V100", ".fseventsd", ".TemporaryItems", ".DocumentRevisions-V100", ".MobileBackups", ".PKInstallSandboxManager"].contains(n) }
     static func isRefused(folder n: String) -> Bool { Paths.isHidden(n) || isPackage(n) || n == "node_modules" }
 
     /// Why a folder may not be picked. `real` is its path without links.

@@ -112,7 +112,7 @@ struct FoldersPage: View {
             HStack {
                 Button("Add Folder…") { model.pick() }.buttonStyle(MainButton())
                 Button("Import from a Card or Folder…") { model.sheet = .importing(nil) }.buttonStyle(.chip).disabled(model.shelf.folders.isEmpty)
-                Button("Look Again") { model.engine.lookAgain() }.buttonStyle(.chip).disabled(model.shelf.folders.isEmpty)
+                Button("Look Again") { model.act { $0.tryAgain() } }.buttonStyle(.chip).disabled(model.shelf.folders.isEmpty)
                 Spacer()
             }
             ForEach(model.status.folders) { l in line(l) }

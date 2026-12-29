@@ -58,7 +58,7 @@ In the window `Grid` draws only what can be seen, with layers that are used agai
 
 The app starts itself again with `--reader`, inside `sandbox-exec`: no network, no writing, no other programs, no reading of `/Users`, `/Volumes`, `/Applications` or temporary folders. The app opens a picture itself and hands its contents over through a pipe. For a video, which is too large for that, a helper of its own is started that may read exactly this one file. Answers are checked: sizes are limited, previews are small JPEGs the helper made itself, large views come as bare dots.
 
-It is ended after 40 s for a look, 90 s for recognition, or with more than 5 GB of memory. A file that ends it twice is listed and left alone until it changes. When the helper cannot work at all, no file gets the blame: the app says so and waits.
+It is ended after 40 s for a look, 90 s for recognition, or with more than 5 GB of memory. A file that ends it twice is listed and left alone until it changes or the user presses "Look Again". When a file cannot be read, the app looks whether its folder is still there; if not, the file gets no blame and waits. When the helper cannot work at all, no file gets the blame: the app says so and waits.
 
 Text recognition needs models macOS prepares once in `~/Library/Caches`. Only for that a helper may write to that one folder, and it gets an invented picture.
 
@@ -70,7 +70,7 @@ Videos are played by Apple's player inside the app, after the helper was able to
 
 ```
 library.sqlite          folders, pictures, albums, tags, captions, ratings, edits, what went to the Trash
-Safety copies/          one for each day with changes, the last seven
+Safety copies/          one for each day with changes, also when the app stays open; the last seven
 settings.json
 Cache.noindex/cache.sqlite   previews, words, comparing marks; not in Time Machine
 ```
@@ -82,7 +82,7 @@ Cache.noindex/cache.sqlite   previews, words, comparing marks; not in Time Machi
 - **Not encrypted.** It holds small previews and the words in pictures. The user's account and FileVault protect it, nothing else.
 - **Export of everything the user made** as one JSON file: albums, favourites, ratings, tags, captions, edits, each with path, size and SHA-256 of its picture.
 
-A folder that is taken out leaves the grid. What the user noted about its pictures stays in the library, and is there again when the same pictures are added again. "Forget" under Not Found deletes it.
+A folder that is taken out leaves the grid. What the user noted about its pictures stays in the library, and is there again when the same pictures are added again. "Forget" under Not Found deletes it, after a question.
 
 ## Known again
 
@@ -112,8 +112,10 @@ Two pictures are alike when the bits are near (at most 10 and 14 apart), the sha
 
 Look-alikes come in two sorts, shown apart:
 
-- **Same picture, saved differently**: the fine lines match too. For this both pictures are compared once more at 128 × 128, edges only (at least 0.6).
-- **Similar shots**: everything else. Pictures whose recognised words differ are always here, since two pages of one form look alike and are not the same.
+- **Same picture, saved differently**: the fine lines match too, compared once more at 128 × 128, edges only (at least 0.6), and so do the recognised words and all numbers.
+- **Similar shots**: the lines or the words match, but not both. Two copies of one form with other sums are here. When neither matches, the pictures are in no group.
+
+A group is only about the contents that were compared. Each group keeps their SHA-256; when a picture in it changes, the page says so, and the app does not move anything on the word of that picture.
 
 **Which to keep.** Exact copies: the one with the Live video, then the one with notes, then the one whose name does not look like a copy, then the older file, then the shorter path. Look-alikes: favourites and rated pictures first; then by dots and sharpness together. Sharpness is measured after bringing all to the same size, so that an enlarged picture does not win. The reason is written beside it. Sharp is not the same as good, and the app says that the user decides.
 
@@ -126,10 +128,10 @@ One picture after another, and each is checked right before it goes:
 1. In every group at least one picture is kept, and it must be there now. A disk that is away cannot vouch for a copy.
 2. Exact copies: both files are read again in full and must be equal. Look-alikes: both must still be what the user saw (same SHA-256).
 3. The two must not be the same file under two names or through two connections to one server. Disk and number tell most cases; afterwards the kept file is looked at once more, and if it went too, the other is put back.
-4. The plan is written into the library first, then the file goes to the Trash with macOS's own call. Where a disk has no Trash, it stays.
+4. The plan is written into the library first, then the file goes to the Trash with macOS's own call. Where a disk has no Trash, it stays. When the library cannot write where the file is now, the file is put back. After a crash in between, the next start finds the file by its number.
 5. What is in the Trash must be the file that was checked, else it is put back.
 
-The number of files is in the question before. Notes go over to the kept picture where it has none: albums, tags, favourite, rating, caption. **Undo** puts the files back under their names without overwriting anything, and takes the carried notes away again; it also works after a restart, as long as the files are in the Trash.
+The number of files is in the question before. Notes go over to the kept picture where it has none: albums, tags, favourite, rating, caption, and between exact copies the edit. A caption, rating or edit that could not go over stays with its picture, and after "Remove from List" under Not Found. **Undo** puts the files back under their names without overwriting anything, and takes the carried notes away again; it also works after a restart, as long as the files are in the Trash. The list has no end date.
 
 ## Edits
 
@@ -137,7 +139,7 @@ A list of numbers for each picture: quarter turns, straighten (15° either way),
 
 ## Import
 
-From a folder or card into a picked folder, in `2026/2026-12-29`. Each file is read once and hashed, written under a temporary name, sent to the disk, read back from the disk and compared; only then it gets its name, and never one that is taken. What the library has already with equal contents, checked by reading it again, is not copied. At the end the app lists what was copied and checked, what was there already, and what did not work. The source is only read; the app never erases a card and does not say that it is safe to do so when anything failed.
+From a folder or card into a picked folder, in `2026/2026-12-29`. Each file is read once and hashed, written under a temporary name, sent to the disk, read back from the disk and compared; only then it gets its name, and never one that is taken. What the library has already with equal contents, checked by reading it again, is not copied. At the end the app lists what was copied and checked, what was there already, and what did not work. What was left out on purpose is listed too: hidden files, libraries of other apps, other disks inside. The source is only read; the app never erases a card, and says "do not erase" when anything failed or was left out.
 
 ## Export
 

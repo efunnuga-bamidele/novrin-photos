@@ -51,3 +51,27 @@ struct GridTests {
         }
     }
 }
+
+@MainActor @Suite struct QuitTests {
+    @Test func aCaptionInTheMakingIsKept() async throws {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("photos-quit-\(UUID().uuidString)"), pics = u.appendingPathComponent("pics")
+        defer { try? FileManager.default.removeItem(at: u) }
+        try FileManager.default.createDirectory(at: pics, withIntermediateDirectories: true)
+        try Data("not a picture".utf8).write(to: pics.appendingPathComponent("a.jpg"))
+        func engine() throws -> Engine { let e = Engine(place: u.appendingPathComponent("app"), program: URL(fileURLWithPath: "/usr/bin/false"), power: { (false, false, false) }); #expect(try e.claim()); return e }
+        let m = PhotosModel(engine: try engine())
+        m.start()
+        m.add([pics])
+        let end = Date.now + 20
+        while Date.now < end, m.shelf.photos.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let id = try #require(m.shelf.photos.first?.id)
+        m.draft = (id, "Half a sentence")
+        m.flush()
+        m.engine.stop()
+        let n = PhotosModel(engine: try engine())
+        n.start()
+        while Date.now < end, n.shelf.photos.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(n.shelf.photo(id)?.caption == "Half a sentence")
+        n.engine.stop()
+    }
+}

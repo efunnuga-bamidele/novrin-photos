@@ -29,7 +29,7 @@ Reads JPEG, HEIC, PNG, TIFF, GIF, WebP and some more, common RAW files as far as
 - Things and words in pictures are guesses of macOS and can be wrong. Look-alikes too: look before you mark.
 - Faces are only counted. Apple offers apps no public way to tell who it is, so people are not grouped.
 - Places have no names and no map. Both would need the network.
-- Albums, tags and edits are in the app, not in your pictures. Settings can export them all as one file. A safety copy is made on each day with changes; the last seven are kept.
+- Albums, tags and edits are in the app, not in your pictures. Settings can export them all as one file. A safety copy is made on each day with changes, a few minutes after the first start; the last seven are kept.
 - The app does not erase a card after an import. Do that in the camera, once you have a second copy.
 
 ## Keys

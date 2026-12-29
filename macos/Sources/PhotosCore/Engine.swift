@@ -59,7 +59,8 @@ public final class Engine: @unchecked Sendable {
     /// Guards everything below and the library on the disk.
     let turn = NSCondition()
     var shelf = Shelf(), lanes: [Int64: Lane] = [:]
-    private var settings = Settings(), listed: [(Int64, Set<String>, Result<(String, Walker.Listing), Walker.Failure>)] = [], done: [Done] = [], studied: [Studied] = []
+    var listed: [(Int64, Set<String>, Result<(String, Walker.Listing), Walker.Failure>)] = []
+    private var settings = Settings(), done: [Done] = [], studied: [Studied] = []
     var isChanged = true
     private var isOpen = false, isStopped = false, trouble: String?, news: [String] = [], problem: LibraryProblem?
     private enum Recognition { case unknown, preparing, ready, failed(Date) }
@@ -70,7 +71,8 @@ public final class Engine: @unchecked Sendable {
     private var watcher: Watcher?, watched: [String] = [], lock: Int32 = -1
     private let ended = DispatchGroup()
     /// Shorter in tests.
-    var calm = 0.5, check = 10.0
+    var calm = 0.5, check = 10.0, copyPause = 600.0
+    private var isCopyDue = true, copyTried = Date.distantPast
 
     public init(place: URL, program: URL, trash: any TrashCan = MacTrash(), power: @escaping Power = Engine.powerNow) {
         (self.place, self.power, self.trash) = (place, power, trash)
@@ -92,7 +94,9 @@ public final class Engine: @unchecked Sendable {
         chmod(place.path, 0o700)
         let f = open(place.appendingPathComponent(".lock").path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard f >= 0 else { throw Trouble.system() }
-        guard flock(f, LOCK_EX | LOCK_NB) == 0 else { close(f); return false }
+        // An app that is just quitting, or a helper that is just starting, holds it for a moment
+        var tries = 0
+        while flock(f, LOCK_EX | LOCK_NB) != 0 { tries += 1; if tries > 10 { close(f); return false }; usleep(50_000) }
         lock = f
         return true
     }
@@ -156,18 +160,49 @@ public final class Engine: @unchecked Sendable {
         if !s.recognises { studier.stop() }
         tell()
     }
+    /// An app that was ended between the plan and the Trash, or a Trash that did not answer: did the file go?
+    private func finishPlans() throws {
+        struct Plan { let id: Int64, photo: Int64, path: String, number: Int64 }
+        enum Fate { case stayed, unknown, at(String) }
+        var plans: [Plan] = []
+        try library.db.query("select id, photo, path, number from trash where now is null") { plans.append(Plan(id: $0.int(0), photo: $0.int(1), path: $0.text(2), number: $0.int(3))) }
+        let can = trash
+        for p in plans {
+            let fate = (try? within(5) { () -> Fate in
+                var s = stat()
+                if lstat(p.path, &s) == 0 { return .stayed }
+                guard errno == ENOENT || errno == ENOTDIR else { return .unknown }
+                var up = Paths.folder(p.path)
+                while !up.isEmpty, lstat(up, &s) != 0 { up = Paths.folder(up) }
+                // Its disk is not connected
+                if up.isEmpty || up == "/Volumes" { return .unknown }
+                let f = Darwin.open("/.vol/\(s.st_dev)/\(UInt64(bitPattern: p.number))", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+                guard f >= 0 else { return .stayed }
+                defer { close(f) }
+                var b = [CChar](repeating: 0, count: Int(MAXPATHLEN) + 1)
+                guard fcntl(f, F_GETPATH, &b) == 0 else { return .stayed }
+                let at = b.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+                return can.holds(at) ? .at(at) : .stayed
+            }) ?? .unknown
+            switch fate {
+            case .unknown: continue
+            case .stayed: try library.db.run("delete from trash where id=?", [.int(p.id)])
+            case .at(let place):
+                try library.db.run("update trash set now=? where id=?", [.text(place), .int(p.id)])
+                if let n = shelf.index(p.photo) { shelf.photos[n].state = .trashed; shelf.photos[n].gone = Int64(Date.now.timeIntervalSince1970); try library.save(shelf.photos[n]) }
+            }
+        }
+    }
     /// Once after opening: what crashes and old days left behind.
     private func tidy(_ cacheIsEmpty: Bool) throws {
         let now = Int64(Date.now.timeIntervalSince1970), noted = shelf.noted(), have = cacheIsEmpty ? [] : try cache.ids()
         var dead: [Int64] = [], again: [Int64] = []
         for p in shelf.photos {
             if p.state == .missing, !noted.contains(p.id), now - p.gone > 30 * 86_400 { dead.append(p.id) }
-            else if p.state == .trashed, now - p.gone > 90 * 86_400 { dead.append(p.id) }
             else if p.look == .done, !have.contains(p.id) { again.append(p.id) }
         }
         try library.db.whole {
-            // An app that was ended between the plan and the Trash
-            try library.db.run("delete from trash where now is null")
+            try finishPlans()
             for id in dead { try library.db.run("delete from trash where photo=?", [.int(id)]); try library.delete(photo: id) }
             if cacheIsEmpty { try library.db.run("update photos set look=0, study=0, tries=0") } else { for id in again { try library.db.run("update photos set look=0, study=0, tries=0 where id=?", [.int(id)]) } }
         }
@@ -236,6 +271,17 @@ public final class Engine: @unchecked Sendable {
     }
     /// Looks at all folders now, for example after a disk was connected.
     public func lookAgain() { turn.withLock { for id in lanes.keys { lanes[id]!.checked = .distantPast; lanes[id]!.dirty = [""]; lanes[id]!.after = .distantPast; lanes[id]!.silentUntil = .distantPast }; turn.broadcast() } }
+    /// The same, and tries once more what could not be read.
+    public func tryAgain() {
+        try? change { lib, s in
+            for n in s.photos.indices where s.photos[n].state == .there && s.photos[n].look == .failed && s.photos[n].reason != Reason.cloud {
+                (s.photos[n].look, s.photos[n].tries, s.photos[n].reason) = (.waiting, 0, nil)
+                try lib.save(s.photos[n])
+                lanes[s.photos[n].folder]?.toLook.append(s.photos[n].id)
+            }
+        }
+        lookAgain()
+    }
     public func disksChanged() { turn.withLock { for id in lanes.keys { lanes[id]!.checked = .distantPast }; turn.broadcast() } }
     public func forgetNews(_ n: Int) { turn.withLock { if news.indices.contains(n) { news.remove(at: n) } }; tell() }
 
@@ -251,6 +297,7 @@ public final class Engine: @unchecked Sendable {
             // In a long row of changes the keeper sorts and tells, twice a second
             if !quietly { shelf.arrange() }
             isChanged = true
+            isCopyDue = true
             then?(r)
             turn.broadcast()
             return r
@@ -262,8 +309,18 @@ public final class Engine: @unchecked Sendable {
     /// After changes that were made quietly.
     func arranged() { turn.withLock { if isOpen { shelf.arrange(); isChanged = true } }; tell() }
 
+    /// One copy for each day with changes, also when the app stays open for weeks. Called with `turn` held.
+    private func copyIfDue() {
+        guard isCopyDue, Date.now.timeIntervalSince(copyTried) > copyPause else { return }
+        copyTried = .now
+        // Nothing in it yet that could be lost
+        if shelf.folders.isEmpty, shelf.photos.isEmpty, shelf.albums.isEmpty { return }
+        do { if try library.keepCopy() { isCopyDue = false } } catch {
+            let t = "Today’s safety copy of your library could not be made: \(error.localizedDescription)"
+            if !news.contains(t) { news.append(t) }
+        }
+    }
     private func keep() {
-        do { try turn.withLock { try library.keepCopy() } } catch { turn.withLock { news.append("Today’s safety copy of your library could not be made: \(error.localizedDescription)") } }
         var told = Date.distantPast
         while true {
             turn.lock()
@@ -277,9 +334,12 @@ public final class Engine: @unchecked Sendable {
                 if !(l.isEmpty && d.isEmpty && s.isEmpty) { trouble = nil }
             } catch {
                 trouble = "The library cannot be written at the moment: \(error.localizedDescription)"
+                // Also those whose turn did not come
+                for x in l { lanes[x.0]?.isListing = false }
                 // Nothing is lost: what is in the queues is found again by listing
                 if let fresh = try? library.load() { let away = shelf.away; shelf = fresh; shelf.away = away; for id in lanes.keys { lanes[id]!.dirty = [""]; lanes[id]!.after = .now + 15 }; queue(); isChanged = true }
             }
+            copyIfDue()
             startListings()
             let isDue = isChanged && Date.now.timeIntervalSince(told) > calm
             if isDue { shelf.arrange() }
@@ -290,13 +350,15 @@ public final class Engine: @unchecked Sendable {
             turn.unlock()
         }
     }
+    /// Without the parts that lie in another one: listed twice, a new file would come twice.
+    static func tops(_ all: Set<String>) -> Set<String> { all.filter { a in !all.contains { $0 != a && Paths.isBeneath(a, $0) } } }
     private func startListings() {
         let now = Date.now
         for (id, l) in lanes where !l.isListing && now >= l.after {
             guard let f = shelf.folder(id) else { continue }
             let isDue = !l.dirty.isEmpty && (l.path != nil || !l.isKnown)
             guard isDue || now.timeIntervalSince(l.checked) > check else { continue }
-            let parts = l.path == nil ? [""] : l.dirty, own = own
+            let parts = l.path == nil ? [""] : Self.tops(l.dirty), own = own
             (lanes[id]!.isListing, lanes[id]!.since, lanes[id]!.checked) = (true, now, now)
             if isDue || l.path == nil { lanes[id]!.dirty = [] }
             let (root, wasThere) = (f.root, l.path != nil)
@@ -352,18 +414,18 @@ public final class Engine: @unchecked Sendable {
     private func reconcile(_ folder: Int64, _ parts: Set<String>, _ l: Walker.Listing) throws {
         var s = shelf, known: [PathKey: Int] = [:]
         for (n, p) in s.photos.enumerated() where p.folder == folder && p.state == .there { known[PathKey(p.path)] = n }
-        var new: [Found] = [], met = Set<Int>(), redo: [Int64] = [], changed = false
+        var new: [Found] = [], fresh = Set<PathKey>(), met = Set<Int>(), redo: [Int64] = [], changed = false
         let now = Int64(Date.now.timeIntervalSince1970), lasting = s.folder(folder)?.root.number != 0
         try library.db.whole {
             if lasting { changed = try shuffle(l.files, &known, &s) }
             for x in l.files {
-                guard let n = known[PathKey(x.path)] else { new.append(x); continue }
+                guard let n = known[PathKey(x.path)] else { if fresh.insert(PathKey(x.path)).inserted { new.append(x) }; continue }
                 met.insert(n)
                 let p = s.photos[n]
                 if p.size != x.size || p.changed != x.changed {
                     (s.photos[n].size, s.photos[n].changed, s.photos[n].number, s.photos[n].look, s.photos[n].study, s.photos[n].tries, s.photos[n].reason) = (x.size, x.changed, x.number, .waiting, .waiting, 0, nil)
                     redo.append(p.id)
-                } else if p.number != x.number { s.photos[n].number = x.number } else if p.look == .failed, p.reason == Reason.cloud, !x.isInCloud { s.photos[n].look = .waiting; s.photos[n].reason = nil; redo.append(p.id) } else { continue }
+                } else if p.number != x.number { s.photos[n].number = x.number } else if p.look == .failed, p.reason == Reason.cloud ? !x.isInCloud : parts.contains("") && (p.reason == Reason.disk || p.reason == Reason.forbidden) { s.photos[n].look = .waiting; s.photos[n].reason = nil; redo.append(p.id) } else { continue }
                 try library.save(s.photos[n])
                 changed = true
             }
@@ -482,7 +544,7 @@ public final class Engine: @unchecked Sendable {
                 case .failure(let e):
                     switch e {
                     case is Changed: lanes[s.photos[n].folder]?.dirty.insert(Paths.folder(s.photos[n].path)); lanes[s.photos[n].folder]?.after = .now + 1; continue
-                    case is CancellationError, is Silent, is NoHelper: back.append((s.photos[n].folder, d.id)); continue
+                    case is CancellationError, is Silent, is NoHelper, is Gone: back.append((s.photos[n].folder, d.id)); continue
                     case is ReaderHost.Fall:
                         s.photos[n].tries += 1
                         if s.photos[n].tries < 2 { back.append((s.photos[n].folder, d.id)) } else { s.photos[n].look = .failed; s.photos[n].reason = Reason.reader }
@@ -517,7 +579,7 @@ public final class Engine: @unchecked Sendable {
                 case .success(let r): s.photos[n].study = .done; s.photos[n].faces = r.faces; s.photos[n].tries = 0; seen.append((d.id, r))
                 case .failure(let e):
                     if e is Changed { lanes[s.photos[n].folder]?.dirty.insert(Paths.folder(s.photos[n].path)); continue }
-                    if e is CancellationError || e is Silent || e is NoHelper || e is NotReady { back.append((s.photos[n].folder, d.id)); continue }
+                    if e is CancellationError || e is Silent || e is Gone || e is NoHelper || e is NotReady { back.append((s.photos[n].folder, d.id)); continue }
                     s.photos[n].tries += 1
                     if e is ReaderHost.Fall, s.photos[n].tries < 2 { back.append((s.photos[n].folder, d.id)) } else { s.photos[n].study = .failed }
                 }
@@ -567,8 +629,14 @@ public final class Engine: @unchecked Sendable {
         }
         return nil
     }
+    /// When a file could not be read: is its folder still there? If not, the file gets no blame.
+    private func judged<T>(_ r: Result<T, any Error>, _ root: Root, _ path: String) -> Result<T, any Error> {
+        guard case .failure(let e) = r, e is Trouble || e is ReaderHost.Fall else { return r }
+        return (try? within(10) { Walker.root(path).map { Walker.isSame($0, root) } ?? false }) == true ? r : .failure(Gone(text: Walker.Failure.away.text))
+    }
     private func finished(_ folder: Int64, _ e: (any Error)?) {
         lanes[folder]?.busy -= 1
+        if e is Gone { lanes[folder]?.silentUntil = .now + 2; lanes[folder]?.checked = .distantPast }
         if e is Silent { lanes[folder]?.silentUntil = .now + 120; lanes[folder]?.trouble = Reason.slow }
         if e is NoHelper { soundAfter = .now + 30; trouble = (e as! NoHelper).text }
     }
@@ -606,10 +674,11 @@ public final class Engine: @unchecked Sendable {
                     throw e
                 }
             } }
+            let sure = judged(result, r, path)
             turn.withLock {
                 looking -= 1
-                done.append(Done(id: p.id, size: p.size, changed: p.changed, result: result))
-                if case .failure(let e) = result { finished(p.folder, e) } else { finished(p.folder, nil) }
+                done.append(Done(id: p.id, size: p.size, changed: p.changed, result: sure))
+                if case .failure(let e) = sure { finished(p.folder, e) } else { finished(p.folder, nil) }
                 turn.broadcast()
             }
         }
@@ -661,10 +730,11 @@ public final class Engine: @unchecked Sendable {
                 if p.kind == .video { guard let d = cache.preview(p.id, original: true) else { return Seen() }; return try studier.study(d) }
                 return try studier.study(Self.contents(p, r, path))
             } }
+            let sure = judged(result, r, path)
             turn.withLock {
                 studying -= 1
-                studied.append(Studied(id: p.id, size: p.size, changed: p.changed, result: result))
-                if case .failure(let e) = result { finished(p.folder, e); if e is NotReady { recognition = .unknown } } else { finished(p.folder, nil) }
+                studied.append(Studied(id: p.id, size: p.size, changed: p.changed, result: sure))
+                if case .failure(let e) = sure { finished(p.folder, e); if e is NotReady { recognition = .unknown } } else { finished(p.folder, nil) }
                 turn.broadcast()
             }
         }

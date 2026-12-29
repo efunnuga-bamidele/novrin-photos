@@ -128,6 +128,73 @@ import Testing
         #expect(try b.engine.view(a, side: 100, edit: nil).width == 100)
         b.engine.stop()
     }
+    /// Pulled out while the previews are made: no file gets the blame.
+    @Test func aDiskPulledOutDuringTheFirstLook() throws {
+        let b = try Bed(), away = b.url.appendingPathComponent("pulled")
+        for k in 0..<60 { try b.put("\(k).jpg", seed: k, 900, 700) }
+        b.engine.calm = 0.05
+        b.engine.start { _, _ in }
+        b.folder = try b.engine.add(b.pics).id
+        func looked() -> Int { b.shelf.photos.filter { $0.look == .done }.count }
+        let end = Date.now + 30
+        while Date.now < end, looked() < 5 { usleep(2_000) }
+        #expect(looked() < 60)
+        try FileManager.default.moveItem(at: b.pics, to: away)
+        sleep(2)
+        #expect(b.shelf.photos.allSatisfy { $0.look != .failed }, "\(b.shelf.photos.compactMap(\.reason).prefix(3))")
+        try FileManager.default.moveItem(at: away, to: b.pics)
+        try b.settle()
+        #expect(looked() == 60 && b.shelf.order.count == 60)
+    }
+    @Test func aNewFolderInANewFolder() throws {
+        let b = try Bed()
+        try b.put("old.jpg", seed: 1); try b.begin()
+        try b.put("2026/2026-12-30/x.jpg", seed: 2)
+        b.engine.turn.withLock { b.engine.lanes[b.folder]!.dirty = ["2026", "2026/2026-12-30"]; b.engine.lanes[b.folder]!.after = .distantPast; b.engine.turn.broadcast() }
+        let end = Date.now + 10
+        while Date.now < end, b.shelf.order.count < 2 { usleep(20_000); #expect(b.engine.statusForTests.trouble == nil) }
+        #expect(b.shelf.order.count == 2 && b.engine.statusForTests.trouble == nil)
+        #expect(Engine.tops(["a", "a/b", "ab", "c/d"]) == ["a", "ab", "c/d"] && Engine.tops(["", "a"]) == [""])
+    }
+    /// One folder whose listing cannot be written must not leave the others unwatched.
+    @Test func aFailedWriteLeavesNoFolderBehind() throws {
+        let b = try Bed(), two = b.url.appendingPathComponent("two")
+        try b.put("a.jpg", seed: 1); try b.put("b.jpg", seed: 2, in: two)
+        try b.begin()
+        let other = try b.engine.add(two).id
+        try b.settle()
+        // Both listings come in the same round, and the first one cannot be written
+        b.engine.turn.withLock {
+            try! b.engine.library.db.run("create trigger t before insert on photos begin select raise(abort, 'full'); end")
+            for id in [b.folder, other] {
+                b.engine.lanes[id]!.isListing = true
+                b.engine.listed.append((id, [""], .success((b.engine.lanes[id]!.path!, Walker.Listing(files: [Found(path: "new.jpg", size: 1, changed: 1, number: 1)])))))
+            }
+            b.engine.turn.broadcast()
+        }
+        try b.put("c.jpg", seed: 3); try b.put("d.jpg", seed: 4, in: two)
+        sleep(1)
+        #expect(b.engine.statusForTests.trouble != nil)
+        b.engine.turn.withLock { try! b.engine.library.db.run("drop trigger t") }
+        try b.settle()
+        #expect(b.shelf.order.count == 4 && b.shelf.photos.contains { $0.folder == other && $0.path == "d.jpg" })
+    }
+    @Test func theSafetyCopyIsOfToday() throws {
+        let b = try Bed(), copies = b.url.appendingPathComponent("app/Safety copies")
+        b.engine.copyPause = 0.2
+        try b.put("a.jpg", seed: 1); try b.begin()
+        let end = Date.now + 10
+        func all() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: copies.path)) ?? []).filter { $0.hasPrefix("library ") } }
+        while Date.now < end, all().isEmpty { usleep(50_000) }
+        let one = try #require(all().first)
+        // As if that had been yesterday, with the app open ever since
+        try FileManager.default.moveItem(at: copies.appendingPathComponent(one), to: copies.appendingPathComponent("library 2020-01-01.sqlite"))
+        sleep(1)
+        #expect(all().count == 1)
+        try b.engine.note([b.photo("a.jpg").id]) { $0.caption = "New" }
+        while Date.now < end, all().count < 2 { usleep(50_000) }
+        #expect(all().count == 2)
+    }
     @Test func aFolderThatCannotBeOpenedLosesNothing() throws {
         let b = try Bed()
         try b.put("a.jpg", seed: 1); try b.put("closed/b.jpg", seed: 2)
@@ -221,8 +288,9 @@ import Testing
         let b = try Bed()
         try b.put("a.jpg", seed: 1); try b.begin()
         try b.engine.makeAlbum("Kept", [b.photo("a.jpg").id])
-        // The copy of the day was made at the start; make one with the album in it
-        try b.again { try FileManager.default.removeItem(at: b.url.appendingPathComponent("app/Safety copies")) }
+        // At the first start there was nothing to copy yet; the second one makes the copy, with the album in it
+        #expect(!FileManager.default.fileExists(atPath: b.url.appendingPathComponent("app/Safety copies").path))
+        try b.again()
         usleep(300_000)
         b.engine.stop()
         var d = try Data(contentsOf: library(b))

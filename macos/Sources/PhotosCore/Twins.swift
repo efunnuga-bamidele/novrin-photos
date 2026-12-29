@@ -16,7 +16,13 @@ public struct Twins: Equatable, Sendable {
         /// Why that one.
         public let why: String
         public var id: String { "\(sort.rawValue)-\(ids[0])" }
-        public init(sort: Sort, ids: [Int64], why: String) { (self.sort, self.ids, self.why) = (sort, ids, why) }
+        /// What each of them held when they were compared. The review is only about these contents.
+        public let prints: [Int64: Data]
+        public init(sort: Sort, ids: [Int64], why: String, prints: [Int64: Data] = [:]) { (self.sort, self.ids, self.why, self.prints) = (sort, ids, why, prints) }
+        /// Whether all are there, with the contents that were compared.
+        public func isFresh(in s: Shelf) -> Bool { ids.allSatisfy { id in s.photo(id).map { $0.state == .there && $0.print != nil && $0.print == prints[id] } ?? false } }
+        /// The same group without some of its pictures.
+        public func only(_ left: [Int64]) -> Group { Group(sort: sort, ids: left, why: left.first == ids.first ? why : "", prints: prints) }
     }
     public var groups: [Group] = []
     /// There were too many to compare them all.
@@ -85,7 +91,9 @@ public struct Twins: Equatable, Sendable {
                 guard abs(ones[i].shape / ones[j].shape - 1) <= Likeness.shapeMost, !isOneShot(p, q), Likeness.isAlike(ones[i].m, ones[j].m) else { continue }
                 // The fine lines tell a page of text from another, which the miniature cannot
                 let c = detail(p.id).flatMap { x in detail(q.id).map { Self.match(x, $0) } } ?? 0
-                if c >= 0.6 { saved.append(q.id); isTaken[j] = true } else if !differ(text(p.id), text(q.id)) { similar.append(q.id); isTaken[j] = true }
+                let a = text(p.id), b = text(q.id), isOther = differ(a, b)
+                // Two filled in copies of one form have the same lines, but not the same words or numbers
+                if c >= 0.6, !isOther, numbers(a) == numbers(b) { saved.append(q.id); isTaken[j] = true } else if c >= 0.6 || !isOther { similar.append(q.id); isTaken[j] = true }
             }
             let p = ones[i].p
             func why(_ others: [Int64]) -> String {
@@ -99,6 +107,7 @@ public struct Twins: Equatable, Sendable {
             if out.isCut { break }
         }
         out.groups += alike.filter { $0.sort == .saved } + alike.filter { $0.sort == .similar }
+        out.groups = out.groups.map { g in Group(sort: g.sort, ids: g.ids, why: g.why, prints: Dictionary(uniqueKeysWithValues: g.ids.compactMap { id in s.photo(id)?.print.map { (id, $0) } })) }
         progress(1)
         return out
     }
@@ -106,6 +115,8 @@ public struct Twins: Equatable, Sendable {
     static func isOneShot(_ a: Photo, _ b: Photo) -> Bool { (a.kind == .raw) != (b.kind == .raw) && a.folder == b.folder && Paths.folder(a.path) == Paths.folder(b.path) && Paths.stem(a.path).lowercased() == Paths.stem(b.path).lowercased() }
     /// Two screens or pages with other words on them.
     static func differ(_ a: Set<String>, _ b: Set<String>) -> Bool { a.count + b.count >= 6 && Double(a.intersection(b).count) < 0.7 * Double(a.union(b).count) }
+
+    static func numbers(_ a: Set<String>) -> Set<String> { a.filter { $0.contains(where: \.isNumber) } }
 
     /// The fine lines of a preview: 128 × 128 without what is coarse.
     static func detail(_ d: Data) -> [Float]? {

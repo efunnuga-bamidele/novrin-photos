@@ -31,6 +31,17 @@ import Testing
         try FileManager.default.removeItem(at: b.pics.appendingPathComponent("2024/2024-06-07/clip.mov"))
         #expect(try run(b, c).copied == 1)
     }
+    /// What is left out has to be said, or somebody erases the disk.
+    @Test func whatIsLeftOutIsSaid() throws {
+        let b = try Bed(), c = b.url.appendingPathComponent("disk")
+        try b.begin()
+        try b.put("a.jpg", seed: 1, in: c)
+        try b.put(".Trashes/x.jpg", seed: 3, in: c); try b.put("._a.jpg", Data("x".utf8), in: c)
+        #expect(try b.engine.importAll(from: c, into: b.folder, by: .none, isCancelled: { false }, progress: { _ in }).isComplete)
+        try b.put("Old.photoslibrary/originals/b.jpg", seed: 2, in: c); try b.put(".secret/c.jpg", seed: 4, in: c); try b.put(".d.jpg", seed: 5, in: c)
+        let t = try b.engine.importAll(from: c, into: b.folder, by: .none, isCancelled: { false }, progress: { _ in })
+        #expect(!t.isComplete && Set(t.skipped) == ["Old.photoslibrary", ".secret", ".d.jpg"], "\(t.skipped)")
+    }
     @Test func aChangedFileInTheLibraryDoesNotCount() throws {
         let b = try Bed(), c = b.url.appendingPathComponent("card", isDirectory: true), d = jpeg(2, day: 6)
         try b.put("a.jpg", d, in: c)

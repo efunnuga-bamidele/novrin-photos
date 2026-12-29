@@ -40,6 +40,15 @@ import UniformTypeIdentifiers
         #expect(try host.look(good).width == 400)
         #expect(host.starts <= 2)
     }
+    /// Quitting must not wait for a disk that does not answer.
+    @Test func stoppingDoesNotWaitForTheDisk() {
+        let h = ReaderHost(program: program, quality: .utility), begun = DispatchSemaphore(value: 0), d = jpeg(1)
+        Thread { _ = try? h.show(key: "a", side: 100, edit: nil) { begun.signal(); sleep(4); return d } }.start()
+        begun.wait()
+        let t = Date.now
+        h.stop()
+        #expect(Date.now.timeIntervalSince(t) < 3)
+    }
     @Test func tooManyDotsAreRefusedBeforeUnpacking() throws {
         // 256 million grey dots in a file of a few hundred kB
         let c = CGContext(data: nil, width: 16_000, height: 16_000, bitsPerComponent: 8, bytesPerRow: 16_000, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!

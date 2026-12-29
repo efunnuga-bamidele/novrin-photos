@@ -18,7 +18,7 @@ import PhotosCore
     static func cleanUp() { if SelfTest.folder == nil, let b = base, b.lastPathComponent.hasPrefix("novrin-photos-demo-") { try? FileManager.default.removeItem(at: b) } }
     /// Where a test's Trash is, so that the real one stays out of it.
     static var trash: (any TrashCan)? { base.map { let b = $0.appendingPathComponent("Trash", isDirectory: true); try? FileManager.default.createDirectory(at: b, withIntermediateDirectories: true); return Bin(folder: b) } }
-    struct Bin: TrashCan { let folder: URL; func put(_ path: String) throws -> String? { let to = folder.appendingPathComponent("\(UUID().uuidString.prefix(6)) \((path as NSString).lastPathComponent)").path; try FileManager.default.moveItem(atPath: path, toPath: to); return to } }
+    struct Bin: TrashCan { let folder: URL; func holds(_ p: String) -> Bool { p.contains("/Trash/") }; func put(_ path: String) throws -> String? { let to = folder.appendingPathComponent("\(UUID().uuidString.prefix(6)) \((path as NSString).lastPathComponent)").path; try FileManager.default.moveItem(atPath: path, toPath: to); return to } }
     nonisolated static func write(_ u: URL, _ d: Data) {
         try! FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
         try! d.write(to: u)

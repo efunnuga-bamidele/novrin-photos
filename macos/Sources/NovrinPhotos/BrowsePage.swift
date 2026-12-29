@@ -45,6 +45,10 @@ struct BrowsePage: View {
         }
         .padding(.top, 16)
         .onChange(of: model.wantsSearch) { isSearching = true }
+        .alert("Forget \(count(model.forgetting?.count ?? 0, "picture", "pictures"))?", isPresented: Binding { model.forgetting != nil } set: { if !$0 { model.forgetting = nil } }, presenting: model.forgetting) { ids in
+            Button("Forget", role: .destructive) { model.forget(ids) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Their tags, captions, stars, edits and places in albums are deleted. This cannot be undone. No file is touched. If the pictures may come back, keep them here.") }
     }
     private var isAsked: Bool { !model.rules.isEmpty || !model.question.isEmpty }
 }
@@ -121,7 +125,7 @@ struct MoreMenu: View {
             Button("Select All") { model.selection = Set(model.shown.ids) }.disabled(model.shown.ids.isEmpty)
             Divider()
             if model.source == .lost {
-                Button("Forget \(count(ids.count, "Picture", "Pictures"))") { model.act { try $0.forget(ids) } }.disabled(ids.isEmpty)
+                Button("Forget \(count(ids.count, "Picture", "Pictures"))…") { model.forgetting = ids }.disabled(ids.isEmpty)
             } else {
                 Button("Favourite") { model.favourite(ids) }.disabled(ids.isEmpty)
                 Menu("Add to Album") {
