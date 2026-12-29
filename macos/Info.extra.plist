@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- No file types on purpose: the app must not become the one that opens pictures or videos. -->
+<plist version="1.0">
+<dict>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>To read the pictures in the folders you picked on the Desktop and to show them. They are never changed.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>To read the pictures in the folders you picked in Documents and to show them. They are never changed.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>To read the pictures in the folders you picked in Downloads and to show them. They are never changed.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>To read the pictures in the folders you picked on this disk and to show them. They are never changed.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>To read the pictures in the folders you picked on this server and to show them. They are never changed.</string>
+</dict>
+</plist>

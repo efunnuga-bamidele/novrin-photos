@@ -12,6 +12,7 @@ let package = Package(
             "PhotosCore", .product(name: "NovrinKit", package: "novrin-kit"), .product(name: "NovrinUI", package: "novrin-kit"),
         ]),
         .testTarget(name: "PhotosCoreTests", dependencies: ["PhotosCore", "NovrinPhotos"]),
+        .testTarget(name: "NovrinPhotosTests", dependencies: ["NovrinPhotos", "PhotosCore"]),
     ],
     swiftLanguageModes: [.v6]
 )

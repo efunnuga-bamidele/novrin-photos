@@ -91,6 +91,8 @@ public enum Wall {
         let a = m <= 2 ? y - 1 : y, era = a / 400, yoe = a - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
         return Int64((era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468) * 86_400 + h * 3_600 + min * 60 + s)
     }
+    /// The first moment of a day.
+    public static func start(_ y: Int, _ m: Int, _ d: Int) -> Int64 { seconds(min(2_200, max(1_826, y)), m, d) ?? 0 }
     /// `2024:06:12 14:03:22`, as cameras write it, or `2024-06-12T14:03:22+0200`. Zeros and nonsense give nil.
     static func parse(_ s: String) -> Int64? {
         let n = s.prefix(19).split { !$0.isASCII || !$0.isNumber }.compactMap { Int($0) }

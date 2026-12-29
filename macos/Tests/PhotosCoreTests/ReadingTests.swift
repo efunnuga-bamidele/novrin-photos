@@ -41,13 +41,9 @@ import UniformTypeIdentifiers
         #expect(host.starts <= 2)
     }
     @Test func tooManyDotsAreRefusedBeforeUnpacking() throws {
-        // A PNG that says it is 20,000 × 20,000
-        var d = Samples.data(Samples.scene(1, 60, 40), .png)
-        for (n, b) in [0, 0, 0x4E, 0x20, 0, 0, 0x4E, 0x20].enumerated() { d[16 + n] = UInt8(b) }
-        var crc: UInt32 = 0xFFFF_FFFF
-        for b in d[12..<29] { crc ^= UInt32(b); for _ in 0..<8 { crc = crc & 1 == 1 ? crc >> 1 ^ 0xEDB8_8320 : crc >> 1 } }
-        crc ^= 0xFFFF_FFFF
-        for n in 0..<4 { d[29 + n] = UInt8(crc >> UInt32(24 - 8 * n) & 255) }
+        // 256 million grey dots in a file of a few hundred kB
+        let c = CGContext(data: nil, width: 16_000, height: 16_000, bitsPerComponent: 8, bytesPerRow: 16_000, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        let d = Samples.data(c.makeImage()!, .png)
         let f = fault { _ = try host.look(d) }
         #expect(f?.contains("too large") == true, "\(f ?? "-")")
     }

@@ -47,8 +47,12 @@ A **Live Photo** is a picture and a short video in one folder with the same mark
 | `Cache` | previews, search words, comparing marks (SQLite); can be made again |
 | `Engine` | keeps the two in step with the folders |
 | `Shelf`, `Filter`, `Places` | the list in memory: order, days, filters, smart albums, groups of places |
+| `Notes` | albums, tags, captions, edits, and their export |
 | `Twins`, `Bin` | groups of duplicates; the Trash and undo |
-| `Importer`, `Exporter` | copies in and out |
+| `Landing`, `Transfer` | checked writing; import and export |
+| `Samples` | invented pictures for tests |
+
+In the window `Grid` draws only what can be seen, with layers that are used again; `PhotosModel` keeps slow work off the main thread, on a queue for each kind.
 
 ## The helper
 
@@ -106,6 +110,11 @@ Changes are noticed through FSEvents and by listing at each start.
 
 Two pictures are alike when the bits are near (at most 10 and 14 apart), the shape differs by at most 3 %, and the miniatures match (correlation at least 0.96 in grey, and near in colour). Pictures with almost no detail, such as a white page, are never compared. A RAW file and the JPEG of the same shot, by name and folder, are never called look-alikes. Every picture in a group is alike to the one suggested to keep, not just to a neighbour. Videos are only compared exactly.
 
+Look-alikes come in two sorts, shown apart:
+
+- **Same picture, saved differently**: the fine lines match too. For this both pictures are compared once more at 128 × 128, edges only (at least 0.6).
+- **Similar shots**: everything else. Pictures whose recognised words differ are always here, since two pages of one form look alike and are not the same.
+
 **Which to keep.** Exact copies: the one with the Live video, then the one with notes, then the one whose name does not look like a copy, then the older file, then the shorter path. Look-alikes: favourites and rated pictures first; then by dots and sharpness together. Sharpness is measured after bringing all to the same size, so that an enlarged picture does not win. The reason is written beside it. Sharp is not the same as good, and the app says that the user decides.
 
 **Nothing is marked at first.** The user marks pictures one by one, or presses "Mark the others" for a group. For all groups at once this exists for exact copies only.
@@ -144,7 +153,20 @@ All words of the question must fit; a word also finds longer ones (`rent` finds 
 
 ## Limits, measured
 
-See "Measured" at the end; filled in with the numbers of this version.
+On one Mac with Apple silicon, with made-up entries and small invented files:
+
+| With 100,000 pictures in the library | |
+|---|---|
+| putting them in order, finding the days | 14 ms, 29 ms |
+| filter by camera; search | 89 ms; 10 ms |
+| groups of places | 0.3 s |
+| look for duplicates | 3.0 s |
+| read the library at the start; safety copy | 85 ms; 82 ms |
+| make the search words again after the cache was lost | 6 s |
+
+The first look at 3,000 small files took 27 s, about 110 a second; real pictures from a camera are much larger and take longer. Their previews need 39 MB, so about 1.3 GB for 100,000. Listing them again takes 9 ms.
+
+With each new version macOS needs about a minute to get its recognition ready. When that fails, it is tried again after a minute, then every ten minutes.
 
 ## Later
 

@@ -16,6 +16,7 @@ public struct Twins: Equatable, Sendable {
         /// Why that one.
         public let why: String
         public var id: String { "\(sort.rawValue)-\(ids[0])" }
+        public init(sort: Sort, ids: [Int64], why: String) { (self.sort, self.ids, self.why) = (sort, ids, why) }
     }
     public var groups: [Group] = []
     /// There were too many to compare them all.

@@ -63,7 +63,8 @@ public final class Engine: @unchecked Sendable {
     var isChanged = true
     private var isOpen = false, isStopped = false, trouble: String?, news: [String] = [], problem: LibraryProblem?
     private enum Recognition { case unknown, preparing, ready, failed(Date) }
-    private var recognition = Recognition.unknown, soundAfter = Date.distantPast
+    private static let unready = "macOS did not get its recognition ready. Words and things in pictures are tried again later; everything else works."
+    private var misses = 0, recognition = Recognition.unknown, soundAfter = Date.distantPast
     private var looking = 0, studying = 0, own: UInt64?
     private var report: (@Sendable (Shelf?, Status) -> Void)?
     private var watcher: Watcher?, watched: [String] = [], lock: Int32 = -1
@@ -642,8 +643,10 @@ public final class Engine: @unchecked Sendable {
                         turn.unlock()
                         let ok = (try? studier.ready()) != nil || (try? readier.prepare()) != nil && (try? studier.ready()) != nil
                         turn.lock()
-                        recognition = ok ? .ready : .failed(.now + 600)
-                        if !ok { trouble = "macOS did not get its recognition ready. Words and things in pictures are tried again later; everything else works." }
+                        // It fails when several new copies of the app begin at once, so once more after a minute
+                        misses = ok ? 0 : misses + 1
+                        recognition = ok ? .ready : .failed(.now + (misses < 2 ? 60 : 600))
+                        if misses > 1 { trouble = Self.unready } else if ok, trouble == Self.unready { trouble = nil }
                         isReady = ok
                     }
                     if isReady, !isStopped, let j = next(study: true) { job = j; break }
@@ -693,7 +696,7 @@ public final class Engine: @unchecked Sendable {
         s.toLook = s.folders.reduce(0) { $0 + $1.open }
         let isListing = lanes.values.contains { !$0.isKnown || $0.isListing && !$0.dirty.isEmpty }, canLook = lanes.values.contains { $0.path != nil && !$0.toLook.isEmpty }, canStudy = lanes.values.contains { $0.path != nil && !$0.toStudy.isEmpty }
         if looking > 0 || canLook || !done.isEmpty { s.doing = .looking } else if isListing { s.doing = .listing } else if studying > 0 || canStudy {
-            if case .preparing = recognition { s.doing = .preparing } else if let p = pause() { s.doing = p.isEmpty ? .resting : .waiting(p) } else { s.doing = .recognising }
+            if case .preparing = recognition { s.doing = .preparing } else if let p = pause() { s.doing = p.isEmpty ? .resting : .waiting(p) } else if case .failed = recognition { s.doing = .waiting("Recognition could not start; it is tried again soon") } else { s.doing = .recognising }
         } else { s.doing = .resting }
         return s
     }
