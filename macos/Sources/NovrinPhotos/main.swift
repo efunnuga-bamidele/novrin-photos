@@ -64,6 +64,18 @@ if CommandLine.arguments.dropFirst().first == Reader.word { Reader.serve() }
         NSApp.activate()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let o = model.openEdit else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = "Save the changes to this picture?"
+        a.informativeText = "The original file stays as it is either way."
+        a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel"); a.addButton(withTitle: "Do Not Save")
+        switch a.runModal() {
+        case .alertFirstButtonReturn: model.save(o.edit, of: o.id) { NSApp.reply(toApplicationShouldTerminate: $0) }; return .terminateLater
+        case .alertSecondButtonReturn: return .terminateCancel
+        default: return .terminateNow
+        }
+    }
     func applicationWillTerminate(_ notification: Notification) {
         model.flush()
         model.engine.stop()

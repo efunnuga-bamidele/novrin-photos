@@ -146,6 +146,17 @@ import Testing
         try b.settle()
         #expect(looked() == 60 && b.shelf.order.count == 60)
     }
+    @Test func aFoundEditedPictureLooksEdited() throws {
+        let b = try Bed(), d = jpeg(8)
+        try b.put("a.jpg", d); try b.begin()
+        let k = try b.photo("a.jpg").id
+        var e = Edit(); e.crop = Box01(0, 0, 0.5, 0.5)
+        try b.engine.set(edit: e, of: k)
+        let was = try image(b.engine.preview(k)!).width
+        try FileManager.default.removeItem(at: b.pics.appendingPathComponent("a.jpg")); try b.settle()
+        try b.put("new/c.jpg", d); try b.settle()
+        #expect(try b.photo("new/c.jpg").id == k && b.shelf.photo(k)?.edit == e && image(b.engine.preview(k)!).width == was)
+    }
     @Test func aNewFolderInANewFolder() throws {
         let b = try Bed()
         try b.put("old.jpg", seed: 1); try b.begin()

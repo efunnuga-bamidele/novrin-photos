@@ -72,6 +72,8 @@ public final class Engine: @unchecked Sendable {
     private let ended = DispatchGroup()
     /// Shorter in tests.
     var calm = 0.5, check = 10.0, copyPause = 600.0
+    /// Notes that did not go over before the app was ended: from, to, and the line about it.
+    private var toCarry: [(Int64, Int64, Int64)] = []
     private var isCopyDue = true, copyTried = Date.distantPast
 
     public init(place: URL, program: URL, trash: any TrashCan = MacTrash(), power: @escaping Power = Engine.powerNow) {
@@ -127,6 +129,9 @@ public final class Engine: @unchecked Sendable {
             tell()
             return
         }
+        for (a, b, row) in toCarry { let s = now; try? carry(from: a, to: b, exact: s.photo(a)?.print != nil && s.photo(a)?.print == s.photo(b)?.print, row) }
+        toCarry = []
+        arranged()
         thread("keeper", .userInitiated) { [self] in keep() }
         for (n, h) in lookers.enumerated() { thread("look \(n)", .utility) { [self] in lookOn(h) } }
         thread("study", .background) { [self] in studyOn() }
@@ -162,22 +167,24 @@ public final class Engine: @unchecked Sendable {
     }
     /// An app that was ended between the plan and the Trash, or a Trash that did not answer: did the file go?
     private func finishPlans() throws {
-        struct Plan { let id: Int64, photo: Int64, path: String, number: Int64 }
+        struct Plan { let id: Int64, photo: Int64, path: String, number: Int64, kept: Int64 }
         enum Fate { case stayed, unknown, at(String) }
         var plans: [Plan] = []
-        try library.db.query("select id, photo, path, number from trash where now is null") { plans.append(Plan(id: $0.int(0), photo: $0.int(1), path: $0.text(2), number: $0.int(3))) }
+        try library.db.query("select id, photo, path, number, kept from trash where now is null") { plans.append(Plan(id: $0.int(0), photo: $0.int(1), path: $0.text(2), number: $0.int(3), kept: $0.int(4))) }
         let can = trash
         for p in plans {
             let fate = (try? within(5) { () -> Fate in
                 var s = stat()
-                if lstat(p.path, &s) == 0 { return .stayed }
-                guard errno == ENOENT || errno == ENOTDIR else { return .unknown }
+                let isTaken = lstat(p.path, &s) == 0
+                if isTaken, Int64(bitPattern: s.st_ino) == p.number { return .stayed }
+                guard isTaken || errno == ENOENT || errno == ENOTDIR else { return .unknown }
+                // Not there, or another file has the name now
                 var up = Paths.folder(p.path)
                 while !up.isEmpty, lstat(up, &s) != 0 { up = Paths.folder(up) }
                 // Its disk is not connected
                 if up.isEmpty || up == "/Volumes" { return .unknown }
                 let f = Darwin.open("/.vol/\(s.st_dev)/\(UInt64(bitPattern: p.number))", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-                guard f >= 0 else { return .stayed }
+                guard f >= 0 else { return errno == ENOENT ? .stayed : .unknown }
                 defer { close(f) }
                 var b = [CChar](repeating: 0, count: Int(MAXPATHLEN) + 1)
                 guard fcntl(f, F_GETPATH, &b) == 0 else { return .stayed }
@@ -190,6 +197,7 @@ public final class Engine: @unchecked Sendable {
             case .at(let place):
                 try library.db.run("update trash set now=? where id=?", [.text(place), .int(p.id)])
                 if let n = shelf.index(p.photo) { shelf.photos[n].state = .trashed; shelf.photos[n].gone = Int64(Date.now.timeIntervalSince1970); try library.save(shelf.photos[n]) }
+                toCarry.append((p.photo, p.kept, p.id))
             }
         }
     }
@@ -497,7 +505,7 @@ public final class Engine: @unchecked Sendable {
 
     /// First looks that came in. Called with `turn` held.
     private func take(_ all: [Done]) throws {
-        var s = shelf, previews: [(Int64, Look, Data?)] = [], dead: [Int64] = [], fresh: [(Int64, Int64)] = [], names: [Int64] = [], back: [(Int64, Int64)] = []
+        var s = shelf, previews: [(Int64, Look, Data?)] = [], dead: [Int64] = [], fresh: [(Int64, Int64)] = [], names: [Int64] = [], back: [(Int64, Int64)] = [], again: [(Int64, Int64)] = []
         var noted = s.noted()
         try library.db.whole {
             for d in all {
@@ -530,6 +538,8 @@ public final class Engine: @unchecked Sendable {
                         (o.folder, o.path, o.size, o.changed, o.number, o.state, o.gone, o.look, o.study, o.reason) = (p.folder, p.path, p.size, p.changed, p.number, .there, 0, .done, .waiting, nil)
                         try library.delete(photo: p.id)
                         try library.save(o)
+                        // Its edit was not known when the file was looked at, so the small preview is made once more
+                        if o.edit != nil, r.edited == nil { o.look = .waiting; try library.save(o); again.append((o.folder, o.id)) }
                         s.photos[m] = o
                         s.photos.removeAll { $0.id == p.id }
                         dead.append(p.id)
@@ -557,7 +567,7 @@ public final class Engine: @unchecked Sendable {
         shelf = s
         isChanged = true
         for (f, id) in fresh { lanes[f]?.toStudy.append(id) }
-        for (f, id) in back { lanes[f]?.toLook.insert(id, at: 0) }
+        for (f, id) in back + again { lanes[f]?.toLook.insert(id, at: 0) }
         try cache.whole { c in
             for d in dead { try c.delete(d) }
             for (id, l, edited) in previews { try c.put(id, preview: l.preview, l.marks); if let edited { try c.put(id, edited: edited) } }

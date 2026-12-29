@@ -128,14 +128,14 @@ One picture after another, and each is checked right before it goes:
 1. In every group at least one picture is kept, and it must be there now. A disk that is away cannot vouch for a copy.
 2. Exact copies: both files are read again in full and must be equal. Look-alikes: both must still be what the user saw (same SHA-256).
 3. The two must not be the same file under two names or through two connections to one server. Disk and number tell most cases; afterwards the kept file is looked at once more, and if it went too, the other is put back.
-4. The plan is written into the library first, then the file goes to the Trash with macOS's own call. Where a disk has no Trash, it stays. When the library cannot write where the file is now, the file is put back. After a crash in between, the next start finds the file by its number.
+4. The plan is written into the library first, then the file goes to the Trash with macOS's own call. Where a disk has no Trash, it stays. When the library cannot write where the file is now, the file is put back. After a crash in between, the next start finds the file by its number and takes the notes over.
 5. What is in the Trash must be the file that was checked, else it is put back.
 
 The number of files is in the question before. Notes go over to the kept picture where it has none: albums, tags, favourite, rating, caption, and between exact copies the edit. A caption, rating or edit that could not go over stays with its picture, and after "Remove from List" under Not Found. **Undo** puts the files back under their names without overwriting anything, and takes the carried notes away again; it also works after a restart, as long as the files are in the Trash. The list has no end date.
 
 ## Edits
 
-A list of numbers for each picture: quarter turns, straighten (15° either way), crop, light (exposure, contrast, highlights, shadows), colour (warmth, tint, saturation). The helper draws them with Core Image, always from the original. "Back to the original" removes the list. Straightening zooms in just enough that no empty corner shows.
+A list of numbers for each picture: quarter turns, straighten (15° either way), crop, light (exposure, contrast, highlights, shadows), colour (warmth, tint, saturation). The helper draws them with Core Image, always from the original. "Back to the original" removes the list. Straightening zooms in just enough that no empty corner shows. The editor closes only once the edit is kept, and quitting with open changes asks first.
 
 ## Import
 

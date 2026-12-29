@@ -62,7 +62,7 @@ struct EditorView: View {
         }
         .padding(.top, 16)
         .onAppear { edit = p.edit ?? Edit(); isCropping = model.crops; if isCropping, edit.crop == .whole { edit.crop = Box01(0.1, 0.12, 0.7, 0.74) }; draw() }
-        .onChange(of: edit) { draw() }
+        .onChange(of: edit) { let new = edit.isNothing ? nil : edit; model.openEdit = new == p.edit ? nil : (p.id, new); draw() }
         .onChange(of: isCropping) { draw() }
         .onChange(of: shape) { fitShape() }
     }

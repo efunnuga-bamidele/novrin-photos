@@ -194,6 +194,39 @@ import UniformTypeIdentifiers
         try b.engine.forget(batch: r.batch)
         #expect(b.shelf.photo(g.ids[1])?.state == .missing && b.shelf.photo(g.ids[1])?.caption == "Other words" && b.shelf.photo(g.ids[2]) == nil)
     }
+    /// The app was ended after the file went. The notes still go over, and another file with the old name changes nothing.
+    @Test func afterACrashTheNotesGoOverToo() throws {
+        for isNameTaken in [false, true] {
+            let (b, g) = try three(), k = g.ids[0], x = g.ids[1], p = b.shelf.photo(x)!, path = b.pics.appendingPathComponent(p.path).path
+            try b.engine.note([k]) { $0.rating = 2 }
+            let trip = try b.engine.makeAlbum("Trip", [x]); try b.engine.tag([x], add: ["sea"]); try b.engine.note([x]) { $0.favourite = true }
+            try b.again {
+                let lib = Library(b.url.appendingPathComponent("app")); try lib.open()
+                try lib.db.run("insert into trash(batch, made, photo, path, number, print, kept) values('B',1,?,?,?,?,?)", [.int(x), .text(path), .int(p.number), .blob(p.print!), .int(k)])
+                lib.close()
+                #expect(rename(path, b.trash.folder + "/b.jpg") == 0)
+                if isNameTaken { try b.put(p.path, seed: 99, day: 9) }
+            }
+            #expect(try b.engine.batches().map(\.id) == ["B"])
+            try b.engine.forget(batch: "B")
+            #expect(b.shelf.albums.first { $0.id == trip }?.members.contains(k) == true && b.shelf.tags[k] == ["sea"] && b.shelf.photo(k)?.favourite == true && b.shelf.photo(x) == nil)
+        }
+    }
+    /// When the notes could not go over, "Remove from List" must not delete them.
+    @Test func albumsThatDidNotGoOverStay() throws {
+        let (b, g) = try three(), x = g.ids[1], trip = try b.engine.makeAlbum("Trip", [x])
+        b.engine.turn.withLock { try! b.engine.library.db.run("create trigger t before update of carried on trash begin select raise(abort, 'full'); end") }
+        let r = try b.engine.trash([x], of: [g])
+        try b.engine.forget(batch: r.batch)
+        #expect(r.warnings.count == 1 && b.shelf.photo(x)?.state == .missing && b.shelf.albums.first { $0.id == trip }?.members == [x])
+    }
+    @Test func theKeptOneKeepsItsOwnPreview() throws {
+        let (b, g) = try three(), k = g.ids[0]
+        var e = Edit(); e.saturation = -1; e.crop = Box01(0, 0, 0.5, 0.5)
+        try b.engine.set(edit: e, of: k)
+        let was = b.engine.preview(k)
+        #expect(try b.engine.trash([g.ids[1]], of: [g]).done == 1 && was != nil && b.engine.preview(k) == was)
+    }
     @Test func aDiskUnderAnotherName() {
         let c = Engine.change("/Volumes/CARD/pics/a/1.jpg", "/Volumes/CARD 1/pics/a/1.jpg")
         #expect(c?.0 == "/Volumes/CARD" && c?.1 == "/Volumes/CARD 1" && Engine.change("/a/b.jpg", "/a/b.jpg") == nil)

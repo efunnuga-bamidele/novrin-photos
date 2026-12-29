@@ -154,9 +154,9 @@ extension Engine {
         return moved.count
     }
     /// The notes go over to the kept picture, where it has none.
-    private func carry(from id: Int64, to: Int64, exact: Bool, _ row: Int64) throws {
-        try change(quietly: true) { lib, s in
-            guard let a = s.index(id), let b = s.index(to) else { return }
+    func carry(from id: Int64, to: Int64, exact: Bool, _ row: Int64) throws {
+        let hasEdit = try change(quietly: true) { lib, s in
+            guard let a = s.index(id), let b = s.index(to) else { return false }
             var c = Carried()
             for n in s.albums.indices where s.albums[n].members.contains(id) && !s.albums[n].members.contains(to) {
                 // At the same place in the album
@@ -174,8 +174,9 @@ extension Engine {
             if exact, x.edit != nil, s.photos[b].edit == nil { s.photos[b].edit = x.edit; c.edit = true }
             try lib.save(s.photos[b])
             try lib.db.run("update trash set carried=? where id=?", [.text(Library.json(c)), .int(row)])
+            return c.edit
         }
-        if now.photo(to)?.edit != nil, let p = cache.preview(id) { try cache.whole { try $0.put(to, edited: p) } }
+        if hasEdit, let p = cache.preview(id) { try cache.whole { try $0.put(to, edited: p) } }
         try rename([to])
     }
 
@@ -268,7 +269,9 @@ extension Engine {
                 guard let n = s.index(id), s.photos[n].state == .trashed else { continue }
                 let x = s.photos[n], k = s.photo(kept)
                 // Notes that did not go over stay, under Not Found
-                if !x.caption.isEmpty && x.caption != k?.caption || x.rating > 0 && x.rating != k?.rating || x.edit != nil && x.edit != k?.edit || k == nil && s.noted().contains(id) {
+                if !x.caption.isEmpty && x.caption != k?.caption || x.rating > 0 && x.rating != k?.rating || x.edit != nil && x.edit != k?.edit 
+                    || x.favourite && k?.favourite != true || !Set(s.tags[id] ?? []).isSubset(of: s.tags[kept] ?? [])
+                    || s.albums.contains(where: { $0.members.contains(id) && !$0.members.contains(kept) }) || k == nil && s.noted().contains(id) {
                     s.photos[n].state = .missing; s.photos[n].gone = Int64(Date.now.timeIntervalSince1970); try lib.save(s.photos[n]); continue
                 }
                 try lib.delete(photo: id); s.photos.remove(at: n); s.tags[id] = nil; for a in s.albums.indices { s.albums[a].members.removeAll { $0 == id } }

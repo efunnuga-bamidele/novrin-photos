@@ -57,7 +57,9 @@ enum Sheet: Identifiable, Equatable {
     private(set) var film: URL?
     @ObservationIgnored private var largeID: Int64?
     @ObservationIgnored private var largeSide = 0
-    var isEditing = false
+    var isEditing = false { didSet { if !isEditing { openEdit = nil } } }
+    /// Changes in the editor that were not saved yet.
+    @ObservationIgnored var openEdit: (id: Int64, edit: Edit?)?
     var hasInfo = true
     /// The editor opens with the frame for cropping.
     var crops = false
@@ -261,7 +263,16 @@ enum Sheet: Identifiable, Equatable {
         let (e, turn) = (engine, viewTurn)
         away(opening, { try e.url(v) }) { [weak self] r in guard let self, turn == viewTurn else { return }; switch r { case .success(let u): film = u; playsLive = true; case .failure(let x): say(x) } }
     }
-    func save(_ edit: Edit?, of id: Int64) { isEditing = false; act({ try $0.set(edit: edit, of: id) }) { [weak self] in Task { @MainActor in try? await Task.sleep(for: .milliseconds(50)); if self?.viewing == id { self?.load() } } } }
+    /// The editor stays open until the edit is kept: when that fails, nothing the user set is gone.
+    func save(_ edit: Edit?, of id: Int64, then: (@MainActor (Bool) -> Void)? = nil) {
+        let e = engine
+        away(working, { try e.set(edit: edit, of: id) }) { [weak self] r in
+            guard let self else { return }
+            if case .failure(let x) = r { say(x); then?(false); return }
+            if viewing == id { isEditing = false; Task { @MainActor in try? await Task.sleep(for: .milliseconds(50)); if self.viewing == id { self.load() } } }
+            then?(true)
+        }
+    }
     func slides() { guard let f = viewing ?? chosen.first ?? shown.ids.first else { return }; viewing = f; isSliding = true }
 
     // MARK: Duplicates
