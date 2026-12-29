@@ -4,14 +4,14 @@
 <plist version="1.0">
 <dict>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>To read the pictures in the folders you picked on the Desktop and to show them. They are never changed.</string>
+	<string>To read the pictures in the folders you picked on the Desktop and to show them. The app writes there only when you import, export, or move duplicates to the Trash.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>To read the pictures in the folders you picked in Documents and to show them. They are never changed.</string>
+	<string>To read the pictures in the folders you picked in Documents and to show them. The app writes there only when you import, export, or move duplicates to the Trash.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>To read the pictures in the folders you picked in Downloads and to show them. They are never changed.</string>
+	<string>To read the pictures in the folders you picked in Downloads and to show them. The app writes there only when you import, export, or move duplicates to the Trash.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>To read the pictures in the folders you picked on this disk and to show them. They are never changed.</string>
+	<string>To read the pictures in the folders you picked on this disk and to show them. The app writes there only when you import, export, or move duplicates to the Trash.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>To read the pictures in the folders you picked on this server and to show them. They are never changed.</string>
+	<string>To read the pictures in the folders you picked on this server and to show them. The app writes there only when you import, export, or move duplicates to the Trash.</string>
 </dict>
 </plist>
