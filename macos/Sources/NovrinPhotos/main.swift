@@ -1,6 +1,10 @@
 import AppKit
 import NovrinUI
+import PhotosCore
 import SwiftUI
+
+// Before anything of the app: this is the locked helper
+if CommandLine.arguments.dropFirst().first == Reader.word { Reader.serve() }
 
 let emblem = Emblem(light: 0xA5BDFF, middle: 0x3554D1, dark: 0x16206B, body: Emblem.circle, marks: [
     .init("M120 78l12 30 30 12-30 12-12 30-12-30-30-12 30-12Z"),
